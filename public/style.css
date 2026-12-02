@@ -110,8 +110,8 @@ table.peers { width: 100%; border-collapse: collapse; font-size: 14px; }
 .peers .num { text-align: right; }
 
 button { font: inherit; }
-.copy, #reveal { font-size: 12px; font-weight: 700; color: var(--turquoise); background: var(--card-2); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
-.copy:hover, #reveal:hover { border-color: var(--turquoise); }
+.copy { font-size: 12px; font-weight: 700; color: var(--turquoise); background: var(--card-2); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+.copy:hover { border-color: var(--turquoise); }
 
 footer { padding-top: 22px; padding-bottom: 28px; text-align: center; }
 

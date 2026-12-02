@@ -11,13 +11,12 @@ const RPC_USER = process.env.RPC_USER || '';
 const RPC_PASS = process.env.RPC_PASS || '';
 const RPC_AUTH = 'Basic ' + Buffer.from(`${RPC_USER}:${RPC_PASS}`).toString('base64');
 
-// Shown on the Connect tab; the RPC host is the name other apps on the same Docker network use
+// Shown on the Connect tab. Never the RPC password: other containers on a shared Docker network
+// can reach this server without the login that a proxy puts in front of the page.
 const CONNECT = {
   p2pPort: Number(process.env.P2P_PORT || 7895),
   rpcHost: process.env.RPC_HOST || '127.0.0.1',
   rpcPort: Number(process.env.RPC_PORT || 7896),
-  rpcUser: RPC_USER,
-  rpcPass: RPC_PASS,
 };
 
 const BLOCKS_SHOWN = 8;

@@ -4,7 +4,7 @@ A small web dashboard for an Avian Core node: synchronisation, peers, mempool, t
 
 Plain Node.js, no npm packages. The browser never talks to the node: `server.js` makes only read-only RPC calls (`getblockchaininfo`, `getnetworkinfo`, `getpeerinfo`, `getmempoolinfo`, `getmininginfo`, `uptime`, `getnettotals`, `getblockcount`, `getblockhash`, `getblockheader`) and serves the results to the page in `public/`.
 
-The dashboard has no login of its own. Run it behind something that has one (umbrelOS puts its own login in front of every app), or only on a network you trust: its Connect tab shows the node's RPC credentials.
+The dashboard has no login of its own. Run it behind something that has one (umbrelOS puts its own login in front of every app), or only on a network you trust. It never sends the RPC password to the browser.
 
 ## Running
 

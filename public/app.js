@@ -209,21 +209,11 @@ async function loadConnect() {
   } catch { return; }
   $('rpc-host').textContent = connect.rpcHost;
   $('rpc-port').textContent = connect.rpcPort;
-  $('rpc-user').textContent = connect.rpcUser;
-  $('rpc-pass').dataset.secret = connect.rpcPass;
   renderP2p();
 }
 
-$('reveal').addEventListener('click', (e) => {
-  const pass = $('rpc-pass');
-  const shown = e.target.textContent === 'Hide';
-  pass.textContent = shown ? '••••••••••••' : pass.dataset.secret;
-  e.target.textContent = shown ? 'Show' : 'Hide';
-});
-
 document.querySelectorAll('.copy').forEach((btn) => btn.addEventListener('click', async () => {
-  const el = $(btn.dataset.copy);
-  const text = el.dataset.secret ?? el.textContent;
+  const text = $(btn.dataset.copy).textContent;
   try {
     await navigator.clipboard.writeText(text);
     btn.textContent = 'Copied';
