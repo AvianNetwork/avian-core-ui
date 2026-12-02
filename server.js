@@ -1,0 +1,200 @@
+'use strict';
+// Dashboard for an Avian Core node. Serves the page in public/ and a small JSON API built from
+// read-only RPC calls. The browser never talks to the node: only the calls below are made.
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const PORT = Number(process.env.PORT || 3000);
+const RPC_URL = `http://${process.env.RPC_HOST || '127.0.0.1'}:${process.env.RPC_PORT || 7896}/`;
+const RPC_USER = process.env.RPC_USER || '';
+const RPC_PASS = process.env.RPC_PASS || '';
+const RPC_AUTH = 'Basic ' + Buffer.from(`${RPC_USER}:${RPC_PASS}`).toString('base64');
+
+// Shown on the Connect tab; the RPC host is the name other apps on the same Docker network use
+const CONNECT = {
+  p2pPort: Number(process.env.P2P_PORT || 7895),
+  rpcHost: process.env.RPC_HOST || '127.0.0.1',
+  rpcPort: Number(process.env.RPC_PORT || 7896),
+  rpcUser: RPC_USER,
+  rpcPass: RPC_PASS,
+};
+
+const BLOCKS_SHOWN = 8;
+
+class RpcError extends Error {
+  constructor(code, message) { super(message); this.code = code; }
+}
+
+// One JSON-RPC batch: [[method, params], ...] -> results in the same order
+async function rpcBatch(calls) {
+  const body = JSON.stringify(calls.map(([method, params = []], id) => ({ jsonrpc: '1.0', id, method, params })));
+  let res;
+  try {
+    res = await fetch(RPC_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: RPC_AUTH },
+      body,
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    throw new RpcError('unreachable', 'The node is not answering yet.');
+  }
+  if (res.status === 401) throw new RpcError('auth', 'The node refused the RPC credentials.');
+  const text = await res.text();
+  let replies;
+  try { replies = JSON.parse(text); } catch { throw new RpcError('http', `RPC answered with HTTP ${res.status}.`); }
+  // A node still starting answers a batch with one error object (code -28 and its init message)
+  if (!Array.isArray(replies)) {
+    const err = replies && replies.error;
+    throw new RpcError(err ? err.code : 'http', err ? err.message : `RPC answered with HTTP ${res.status}.`);
+  }
+  replies.sort((a, b) => a.id - b.id);
+  return replies.map((r) => {
+    if (r.error) throw new RpcError(r.error.code, r.error.message);
+    return r.result;
+  });
+}
+
+async function status() {
+  const [chain, net, peers, mempool, mining, uptime, totals] = await rpcBatch([
+    ['getblockchaininfo'], ['getnetworkinfo'], ['getpeerinfo'], ['getmempoolinfo'],
+    ['getmininginfo'], ['uptime'], ['getnettotals'],
+  ]);
+  const warnings = [].concat(chain.warnings || [], net.warnings || []).filter(Boolean);
+  return {
+    state: 'running',
+    chain: {
+      network: chain.chain,
+      blocks: chain.blocks,
+      headers: chain.headers,
+      progress: chain.verificationprogress,
+      ibd: chain.initialblockdownload,
+      sizeOnDisk: chain.size_on_disk,
+      pruned: chain.pruned,
+      tipTime: chain.time,
+    },
+    node: {
+      version: net.subversion,
+      protocol: net.protocolversion,
+      uptime,
+      connections: net.connections,
+      inbound: net.connections_in,
+      outbound: net.connections_out,
+      active: net.networkactive,
+      localAddresses: (net.localaddresses || []).map((a) => `${a.address}:${a.port}`),
+      bytesSent: totals.totalbytessent,
+      bytesRecv: totals.totalbytesrecv,
+    },
+    mempool: { txs: mempool.size, bytes: mempool.bytes, usage: mempool.usage, maxUsage: mempool.maxmempool },
+    mining: {
+      difficultyX16rt: mining.difficulty_x16rt ?? mining.difficulty,
+      difficultyMinotaurx: mining.difficulty_minotaurx ?? null,
+      hashrateX16rt: mining.networkhashps_x16rt ?? mining.networkhashps,
+      hashrateMinotaurx: mining.networkhashps_minotaurx ?? null,
+    },
+    peers: peers.map((p) => ({
+      id: p.id,
+      addr: p.addr,
+      network: p.network,
+      inbound: p.inbound,
+      type: p.connection_type,
+      version: p.subver,
+      height: p.synced_blocks,
+      ping: p.pingtime ?? null,
+      since: p.conntime,
+      sent: p.bytessent,
+      recv: p.bytesrecv,
+    })),
+    warnings,
+  };
+}
+
+async function latestBlocks() {
+  const [height] = await rpcBatch([['getblockcount']]);
+  const heights = [];
+  for (let h = height; h >= 0 && heights.length < BLOCKS_SHOWN; h--) heights.push(h);
+  const hashes = await rpcBatch(heights.map((h) => ['getblockhash', [h]]));
+  const headers = await rpcBatch(hashes.map((hash) => ['getblockheader', [hash]]));
+  // The proof-of-work type is in bits 16 to 23 of the block version
+  const ALGOS = ['x16rt', 'minotaurx'];
+  return headers.map((b) => ({
+    height: b.height, hash: b.hash, time: b.time, txs: b.nTx, algo: ALGOS[(b.version >>> 16) & 0xff] || null,
+  }));
+}
+
+// Repeated page loads and several open tabs share one RPC round per interval
+function cached(fn, ms) {
+  let at = 0;
+  let pending = null;
+  return () => {
+    if (pending && Date.now() - at < ms) return pending;
+    at = Date.now();
+    pending = fn().catch((e) => { at = 0; throw e; });
+    return pending;
+  };
+}
+const cachedStatus = cached(status, 2000);
+const cachedBlocks = cached(latestBlocks, 5000);
+
+const PUBLIC = path.join(__dirname, 'public');
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8',
+};
+// Only the files present at start are served; nothing outside public/ can be named in a URL
+const FILES = new Map();
+(function collect(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) collect(full);
+    else FILES.set('/' + path.relative(PUBLIC, full).split(path.sep).join('/'), full);
+  }
+})(PUBLIC);
+
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+};
+
+function send(res, code, type, body, extra = {}) {
+  res.writeHead(code, { 'Content-Type': type, ...SECURITY_HEADERS, ...extra });
+  res.end(body);
+}
+
+function sendJson(res, code, value) {
+  send(res, code, 'application/json; charset=utf-8', JSON.stringify(value), { 'Cache-Control': 'no-store' });
+}
+
+async function api(res, fn) {
+  try {
+    sendJson(res, 200, await fn());
+  } catch (e) {
+    if (e instanceof RpcError) {
+      const starting = e.code === -28 || e.code === 'unreachable';
+      sendJson(res, 200, { state: starting ? 'starting' : 'error', message: e.message });
+    } else {
+      console.error(e);
+      sendJson(res, 500, { state: 'error', message: 'Internal error.' });
+    }
+  }
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'text/plain', 'Method not allowed');
+  if (url.pathname === '/api/status') return api(res, cachedStatus);
+  if (url.pathname === '/api/blocks') return api(res, cachedBlocks);
+  if (url.pathname === '/api/connect') return sendJson(res, 200, CONNECT);
+  const file = FILES.get(url.pathname === '/' ? '/index.html' : url.pathname);
+  if (!file) return send(res, 404, 'text/plain', 'Not found');
+  const type = TYPES[path.extname(file)] || 'application/octet-stream';
+  // Page code is revalidated so an updated image takes effect at once; fonts and logos rarely change
+  const cache = /\.(ttf|svg)$/.test(file) ? 'public, max-age=86400' : 'no-cache';
+  send(res, 200, type, fs.readFileSync(file), { 'Cache-Control': cache });
+});
+
+server.listen(PORT, () => console.log(`Avian Core dashboard on port ${PORT}, node RPC at ${RPC_URL}`));
+// Node as PID 1 ignores SIGTERM unless told otherwise; nothing here needs flushing
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));
