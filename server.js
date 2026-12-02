@@ -137,6 +137,53 @@ function cached(fn, ms) {
 const cachedStatus = cached(status, 2000);
 const cachedBlocks = cached(latestBlocks, 5000);
 
+// Widgets for the umbrelOS home screen. umbreld fetches these on the app network and draws
+// them; `text` and `subtext` of a four-stats item are a value and its unit.
+function splitUnits(n, units, step) {
+  let i = 0;
+  while (n >= step && i < units.length - 1) { n /= step; i++; }
+  return { text: i === 0 || n >= 100 ? String(Math.round(n)) : n.toFixed(1), subtext: units[i] };
+}
+const bytesItem = (n) => splitUnits(n || 0, ['B', 'kB', 'MB', 'GB', 'TB'], 1000);
+const hashItem = (n) => splitUnits(n || 0, ['H/s', 'kH/s', 'MH/s', 'GH/s', 'TH/s', 'PH/s'], 1000);
+
+async function widgetStats() {
+  let s;
+  try { s = await cachedStatus(); } catch { s = null; }
+  const ok = s && s.state === 'running';
+  const dash = { text: '–', subtext: '' };
+  return {
+    type: 'four-stats',
+    refresh: '5s',
+    link: '',
+    items: [
+      { title: 'Connections', ...(ok ? { text: String(s.node.connections), subtext: 'peers' } : dash) },
+      { title: 'Mempool', ...(ok ? bytesItem(s.mempool.bytes) : dash) },
+      { title: 'X16RT', ...(ok ? hashItem(s.mining.hashrateX16rt) : dash) },
+      { title: 'MinotaurX', ...(ok ? hashItem(s.mining.hashrateMinotaurx) : dash) },
+    ],
+  };
+}
+
+async function widgetSync() {
+  const widget = (text, progress, progressLabel) =>
+    ({ type: 'text-with-progress', refresh: '2s', link: '', title: 'Blockchain sync', text, progress, progressLabel });
+  let s;
+  try { s = await cachedStatus(); } catch (e) {
+    s = e instanceof RpcError ? { state: e.code === -28 || e.code === 'unreachable' ? 'starting' : 'error', message: e.message } : null;
+  }
+  if (!s || s.state === 'error') return widget('Error', 0, s ? s.message : 'Internal error.');
+  if (s.state === 'starting') {
+    const m = /(\d+)%\s*$/.exec(s.message || '');
+    return widget('Starting', m ? Number(m[1]) / 100 : 0, (s.message || '').replace(/\s*\d+%\s*$/, ''));
+  }
+  const { blocks, headers, ibd, progress } = s.chain;
+  if (!ibd && blocks >= headers - 1) return widget('100%', 1, 'Synced');
+  // Floored so it never reads 100% before the tip
+  const pct = Math.floor(progress * 10000) / 100;
+  return widget(`${pct}%`, pct / 100, `Block ${blocks.toLocaleString('en-US')} of ${headers.toLocaleString('en-US')}`);
+}
+
 const PUBLIC = path.join(__dirname, 'public');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -187,6 +234,8 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/status') return api(res, cachedStatus);
   if (url.pathname === '/api/blocks') return api(res, cachedBlocks);
   if (url.pathname === '/api/connect') return sendJson(res, 200, CONNECT);
+  if (url.pathname === '/api/widget/stats') return widgetStats().then((w) => sendJson(res, 200, w));
+  if (url.pathname === '/api/widget/sync') return widgetSync().then((w) => sendJson(res, 200, w));
   const file = FILES.get(url.pathname === '/' ? '/index.html' : url.pathname);
   if (!file) return send(res, 404, 'text/plain', 'Not found');
   const type = TYPES[path.extname(file)] || 'application/octet-stream';
