@@ -126,10 +126,104 @@ async function latestBlocks() {
   const hashes = await rpcBatch(heights.map((h) => ['getblockhash', [h]]));
   const headers = await rpcBatch(hashes.map((hash) => ['getblockheader', [hash]]));
   // The proof-of-work type is in bits 16 to 23 of the block version
-  const ALGOS = ['x16rt', 'minotaurx'];
   return headers.map((b) => ({
     height: b.height, hash: b.hash, time: b.time, txs: b.nTx, algo: ALGOS[(b.version >>> 16) & 0xff] || null,
   }));
+}
+
+// Charts: the headers of the last 7 days, read once and then extended as blocks arrive
+const ALGOS = ['x16rt', 'minotaurx'];
+const DAY = 86400;
+const KEEP = 7 * DAY;
+const RANGES = { '24h': { span: DAY, bucket: 1800 }, '7d': { span: 7 * DAY, bucket: 7200 } };
+const CHUNK = 1000;
+let history = []; // [{height, hash, time, algo, diff, txs}] by height
+let syncing = null;
+
+async function readHeaders(from, to) {
+  const heights = [];
+  for (let h = from; h <= to; h++) heights.push(h);
+  const hashes = await rpcBatch(heights.map((h) => ['getblockhash', [h]]), 60000);
+  const headers = await rpcBatch(hashes.map((hash) => ['getblockheader', [hash]]), 60000);
+  return headers.map((b) => ({
+    height: b.height, hash: b.hash, time: b.time, algo: ALGOS[(b.version >>> 16) & 0xff] || ALGOS[0],
+    diff: b.difficulty, txs: Math.max(0, b.nTx - 1),
+  }));
+}
+
+async function syncHistory() {
+  const [tip] = await rpcBatch([['getblockcount']]);
+  // A reorg replaced the newest blocks: drop them and read them again
+  while (history.length) {
+    const last = history[history.length - 1];
+    const [hash] = last.height <= tip ? await rpcBatch([['getblockhash', [last.height]]]) : [null];
+    if (hash === last.hash) break;
+    history.splice(Math.max(0, history.length - 100));
+  }
+  const next = history.length ? history[history.length - 1].height + 1 : tip + 1;
+  if (tip - next > KEEP / 30) history = []; // more than 7 days of blocks behind: start again
+  for (let h = history.length ? next : tip + 1; h <= tip; h += CHUNK) {
+    history.push(...await readHeaders(h, Math.min(tip, h + CHUNK - 1)));
+  }
+  // Back to 7 days before the tip, a chunk at a time so the shorter range is ready first
+  const keepFrom = () => (history.length ? history[history.length - 1].time - KEEP : 0);
+  if (!history.length) history = await readHeaders(Math.max(0, tip - CHUNK + 1), tip);
+  while (history[0].height > 0 && history[0].time > keepFrom()) {
+    const to = history[0].height - 1;
+    history.unshift(...await readHeaders(Math.max(0, to - CHUNK + 1), to));
+  }
+  const cut = history.findIndex((p) => p.time >= keepFrom() - 3600);
+  if (cut > 0) history.splice(0, cut);
+}
+
+function refreshHistory() {
+  if (!syncing) syncing = syncHistory().finally(() => { syncing = null; });
+  return syncing;
+}
+
+async function charts(rangeName) {
+  const [chain] = await rpcBatch([['getblockchaininfo']]);
+  if (chain.initialblockdownload) return { state: 'syncing' };
+  // The first read of 7 days takes a while; answer with what is there after a few seconds
+  const done = await Promise.race([refreshHistory().then(() => true, () => false), sleep(4000).then(() => false)]);
+  const { span, bucket } = RANGES[rangeName];
+  // Whole buckets only, ending at the last boundary before now
+  const end = Math.floor(Date.now() / 1000 / bucket) * bucket;
+  const start = end - span;
+  // Read far enough, or as far as the chain (or the 7 days kept) goes
+  const covered = history.length > 0 && (done || history[0].time <= start || history[0].height === 0);
+  if (!covered) {
+    const reached = history.length ? end - history[0].time : 0;
+    return { state: 'loading', progress: Math.max(0, Math.min(0.99, reached / span)) };
+  }
+  const buckets = [];
+  for (let t = start; t < end; t += bucket) {
+    buckets.push({ t, txs: 0, ...Object.fromEntries(ALGOS.map((a) => [a, { blocks: 0, work: 0, diff: 0 }])) });
+  }
+  for (const p of history) {
+    if (p.time < start || p.time >= end) continue;
+    const b = buckets[Math.floor((p.time - start) / bucket)];
+    const a = b[p.algo];
+    a.blocks++;
+    a.work += p.diff * 2 ** 32; // work of a block at difficulty 1 is 2^32 hashes
+    a.diff += p.diff;
+    b.txs += p.txs;
+  }
+  return {
+    state: 'running',
+    range: rangeName,
+    bucket,
+    targetSpacing: 30,
+    buckets: buckets.map((b) => ({
+      t: b.t,
+      txs: b.txs,
+      ...Object.fromEntries(ALGOS.map((a) => [a, {
+        blocks: b[a].blocks,
+        hashrate: b[a].work / bucket,
+        difficulty: b[a].blocks ? b[a].diff / b[a].blocks : null,
+      }])),
+    })),
+  };
 }
 
 // Repeated page loads and several open tabs share one RPC round per interval
@@ -147,6 +241,7 @@ function cached(fn, ms) {
 }
 const cachedStatus = cached(status, 2000);
 const cachedBlocks = cached(latestBlocks, 5000);
+const cachedCharts = Object.fromEntries(Object.keys(RANGES).map((r) => [r, cached(() => charts(r), 5000)]));
 
 // Live updates: one long-poll on the node for every open page, passed on as server-sent events
 const clients = new Set();
@@ -168,6 +263,7 @@ async function watchBlocks() {
         tip = block.hash;
         cachedStatus.invalidate();
         cachedBlocks.invalidate();
+        for (const c of Object.values(cachedCharts)) c.invalidate();
         broadcast('block', { height: block.height, hash: block.hash });
       }
       // While syncing blocks arrive many times a second; one event a second is plenty
@@ -292,6 +388,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/status') return api(res, cachedStatus);
   if (url.pathname === '/api/blocks') return api(res, cachedBlocks);
   if (url.pathname === '/api/events') return events(req, res);
+  if (url.pathname === '/api/charts') return api(res, cachedCharts[url.searchParams.get('range')] || cachedCharts['24h']);
   if (url.pathname === '/api/connect') return sendJson(res, 200, CONNECT);
   if (url.pathname === '/api/widget/stats') return widgetStats().then((w) => sendJson(res, 200, w));
   if (url.pathname === '/api/widget/sync') return widgetSync().then((w) => sendJson(res, 200, w));

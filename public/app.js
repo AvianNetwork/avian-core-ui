@@ -278,6 +278,7 @@ function connectEvents() {
     pollStatus();
     pollBlocks();
     if (window.avianGlobe) window.avianGlobe.block();
+    if (window.avianCharts) window.avianCharts.block();
   });
 }
 

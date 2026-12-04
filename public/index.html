@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
   <script src="globe.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="charts.js" defer></script>
 </head>
 <body>
   <header class="top">
@@ -64,12 +65,55 @@
 
     <nav class="tabs" role="tablist">
       <button role="tab" aria-selected="true" data-tab="blocks">Latest blocks</button>
+      <button role="tab" aria-selected="false" data-tab="charts">Charts</button>
       <button role="tab" aria-selected="false" data-tab="peers">Peers</button>
       <button role="tab" aria-selected="false" data-tab="connect">Connect</button>
     </nav>
 
     <section class="card panel" id="tab-blocks">
       <ol id="blocks" class="blocks"><li class="muted">Waiting for the node.</li></ol>
+    </section>
+
+    <section class="card panel charts" id="tab-charts" hidden>
+      <div class="chart-bar">
+        <div class="seg" role="group" aria-label="Time range">
+          <button data-range="24h">24 hours</button><button data-range="7d">7 days</button>
+        </div>
+        <p class="muted small" id="charts-status" aria-live="polite"></p>
+      </div>
+      <div id="charts-body" hidden>
+        <p class="small" id="charts-summary"></p>
+        <div class="share" id="chart-share" role="img"></div>
+        <p class="legend small"><span class="swatch share-x16rt"></span>X16RT <span class="swatch share-minotaurx"></span>MinotaurX</p>
+
+        <h2>Network hashrate</h2>
+        <div class="multiples">
+          <figure><figcaption class="small"><span class="line-key share-x16rt"></span>X16RT <span class="muted" id="latest-hash-x16rt"></span></figcaption><div class="chart" id="chart-hash-x16rt"></div></figure>
+          <figure><figcaption class="small"><span class="line-key share-minotaurx"></span>MinotaurX <span class="muted" id="latest-hash-minotaurx"></span></figcaption><div class="chart" id="chart-hash-minotaurx"></div></figure>
+        </div>
+
+        <h2>Difficulty</h2>
+        <div class="multiples">
+          <figure><figcaption class="small"><span class="line-key share-x16rt"></span>X16RT</figcaption><div class="chart" id="chart-diff-x16rt"></div></figure>
+          <figure><figcaption class="small"><span class="line-key share-minotaurx"></span>MinotaurX</figcaption><div class="chart" id="chart-diff-minotaurx"></div></figure>
+        </div>
+
+        <h2>Blocks found <span class="muted small" id="chart-period"></span></h2>
+        <p class="legend small"><span class="swatch share-x16rt"></span>X16RT <span class="swatch share-minotaurx"></span>MinotaurX</p>
+        <div class="chart" id="chart-blocks"></div>
+
+        <h2>Transactions <span class="muted small" id="chart-period-2"></span></h2>
+        <div class="chart" id="chart-txs"></div>
+
+        <p><button class="btn" id="charts-table-toggle">Show as table</button></p>
+        <div class="scroll" id="charts-table" hidden>
+          <table class="peers">
+            <thead><tr><th>Time</th><th class="num">X16RT blocks</th><th class="num">MinotaurX blocks</th><th class="num">X16RT hashrate</th><th class="num">MinotaurX hashrate</th><th class="num">X16RT difficulty</th><th class="num">MinotaurX difficulty</th><th class="num">Transactions</th></tr></thead>
+            <tbody id="chart-rows"></tbody>
+          </table>
+        </div>
+        <p class="muted small chart-foot">Hashrate is estimated from the difficulty of the blocks each algorithm found. Times are your local time.</p>
+      </div>
     </section>
 
     <section class="card panel" id="tab-peers" hidden>

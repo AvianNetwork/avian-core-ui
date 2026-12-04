@@ -2,7 +2,9 @@
 
 A small web dashboard for an Avian Core node: synchronisation, peers, mempool, the latest blocks with the algorithm that mined each, and the network hashrate and difficulty of X16RT and MinotaurX. It is the page the [Avian Core app for umbrelOS](https://github.com/AvianNetwork/umbrel-app-store) opens to.
 
-Plain Node.js, no npm packages. The browser never talks to the node: `server.js` makes only read-only RPC calls (`getblockchaininfo`, `getnetworkinfo`, `getpeerinfo`, `getmempoolinfo`, `getmininginfo`, `uptime`, `getnettotals`, `getblockcount`, `getblockhash`, `getblockheader`) and serves the results to the page in `public/`.
+Plain Node.js, no npm packages. The browser never talks to the node: `server.js` makes only read-only RPC calls (`getblockchaininfo`, `getnetworkinfo`, `getpeerinfo`, `getmempoolinfo`, `getmininginfo`, `uptime`, `getnettotals`, `getblockcount`, `getblockhash`, `getblockheader`, `getbestblockhash`, `waitfornewblock`) and serves the results to the page in `public/`.
+
+The Charts tab shows the last 24 hours or 7 days: hashrate and difficulty of each algorithm, blocks found by each against the 30 second target, and transactions. The server reads the headers of the last 7 days the first time the tab is opened (about 20,000 blocks, read in batches of 1,000), keeps them in memory and adds each new block. Hashrate is estimated from the difficulty of the blocks found.
 
 The top card is a globe with a line from the node to each of its peers. The node's own spot comes from the public address its peers report seeing it at (`addrlocal` in `getpeerinfo`). Locations are by country only: `geo.js` looks each address up in a table shipped in the image, so no address is sent anywhere. Peers on Tor, I2P or a private network are not drawn.
 
@@ -13,7 +15,7 @@ The dashboard has no login of its own. Run it behind something that has one (umb
 ```sh
 docker run -d -p 3000:3000 \
   -e RPC_HOST=avian-node -e RPC_PORT=7896 -e RPC_USER=avian -e RPC_PASS=change-me \
-  ghcr.io/aviannetwork/avian-core-ui:1.3.0
+  ghcr.io/aviannetwork/avian-core-ui:1.4.0
 ```
 
 | Variable | Default | Meaning |
