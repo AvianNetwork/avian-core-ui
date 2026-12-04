@@ -25,6 +25,7 @@ docker run -d -p 3000:3000 \
 | `P2P_PORT` | `7895` | Shown as the node's P2P port on the Connect tab |
 | `PORT` | `3000` | Port the dashboard listens on |
 | `SETTINGS_DIR` | none | Switches on the Settings tab, which writes `settings.conf` here |
+| `RUN_AS` | `1000:1000` | When started as root: the user and group the server drops to, after giving them `SETTINGS_DIR` |
 | `TRUSTED_PROXY` | none | Where the proxy in front of the dashboard connects from, as comma-separated host names or `gateway` (the container's default gateway); only requests from it may change settings |
 
 ## Settings

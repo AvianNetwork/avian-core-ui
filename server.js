@@ -286,8 +286,13 @@ async function saveSettings(input) {
     lines.push(`${s.key}=${v}`);
   }
   const tmp = `${SETTINGS_FILE}.tmp`;
-  fs.writeFileSync(tmp, lines.join('\n') + '\n', { mode: 0o644 });
-  fs.renameSync(tmp, SETTINGS_FILE);
+  try {
+    fs.writeFileSync(tmp, lines.join('\n') + '\n', { mode: 0o644 });
+    fs.renameSync(tmp, SETTINGS_FILE);
+  } catch (e) {
+    if (e.code === 'EACCES' || e.code === 'EPERM') return `The settings folder cannot be written (${SETTINGS_DIR}). Restarting the app fixes this.`;
+    throw e;
+  }
   cachedStatus.invalidate();
   await rpcBatch([['stop']]);
   return null;
@@ -523,6 +528,20 @@ const server = http.createServer((req, res) => {
   const cache = /\.(ttf|svg)$|globe-land\.json$/.test(file) ? 'public, max-age=86400' : 'no-cache';
   send(res, 200, type, fs.readFileSync(file), { 'Cache-Control': cache });
 });
+
+// Started as root (the Umbrel app does this), only to hand the settings folder to the user the
+// server runs as: an app update has Docker create a new folder, owned by root. Then drops to it.
+if (process.getuid && process.getuid() === 0) {
+  const [uid, gid] = (process.env.RUN_AS || '1000:1000').split(':').map(Number);
+  if (SETTINGS_DIR) {
+    fs.mkdirSync(SETTINGS_DIR, { recursive: true });
+    fs.chownSync(SETTINGS_DIR, uid, gid);
+    try { fs.chownSync(SETTINGS_FILE, uid, gid); } catch { /* not saved yet */ }
+  }
+  process.setgroups([]);
+  process.setgid(gid);
+  process.setuid(uid);
+}
 
 server.listen(PORT, () => console.log(`Avian Core dashboard on port ${PORT}, node RPC at ${RPC_URL}`));
 watchBlocks();
