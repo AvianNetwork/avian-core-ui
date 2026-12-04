@@ -4,6 +4,8 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
+const dns = require('node:dns').promises;
 const geo = require('./geo');
 
 const PORT = Number(process.env.PORT || 3000);
@@ -226,6 +228,105 @@ async function charts(rangeName) {
   };
 }
 
+// Settings page: writes SETTINGS_DIR/settings.conf, which the node image reads at each start,
+// then stops the node over RPC; its entrypoint starts it again with the new settings.
+const SETTINGS_DIR = process.env.SETTINGS_DIR || '';
+const SETTINGS_FILE = SETTINGS_DIR && path.join(SETTINGS_DIR, 'settings.conf');
+// Only requests from this host may change settings. On Umbrel it is the app proxy, which has
+// the login; other containers on the shared network reach this server without it.
+const TRUSTED_PROXY = process.env.TRUSTED_PROXY || '';
+const MEMORY_MIB = Math.floor(os.totalmem() / 2 ** 20);
+const SETTINGS = [
+  { key: 'listen', bool: true, def: 1 },
+  { key: 'maxconnections', min: 8, max: 1000, def: 125 },
+  { key: 'maxuploadtarget', min: 0, max: 10_000_000, def: 0 },
+  { key: 'blocksonly', bool: true, def: 0 },
+  // The node image's user.conf starts at 1000 MiB
+  { key: 'dbcache', min: 100, max: Math.max(1000, Math.floor(MEMORY_MIB / 2)), def: 1000 },
+  { key: 'maxmempool', min: 5, max: 2000, def: 300 },
+  { key: 'txindex', bool: true, def: 0 },
+];
+
+function readSettings() {
+  const values = Object.fromEntries(SETTINGS.map((s) => [s.key, s.def]));
+  let saved = false;
+  try {
+    for (const line of fs.readFileSync(SETTINGS_FILE, 'utf8').split('\n')) {
+      const m = /^([a-z]+)=(\d+)$/.exec(line.trim());
+      if (m && m[1] in values) values[m[1]] = Number(m[2]);
+    }
+    saved = true;
+  } catch { /* not saved yet: the defaults apply */ }
+  return { values, saved };
+}
+
+function settingsInfo() {
+  if (!SETTINGS_FILE) return { enabled: false };
+  const { values, saved } = readSettings();
+  return {
+    enabled: true,
+    saved,
+    values,
+    limits: Object.fromEntries(SETTINGS.map((s) => [s.key, s.bool ? { bool: true, def: s.def } : { min: s.min, max: s.max, def: s.def }])),
+    memoryMib: MEMORY_MIB,
+  };
+}
+
+// Returns an error message, or null after the settings are written and the node told to stop
+async function saveSettings(input) {
+  if (!input || typeof input !== 'object') return 'Expected the settings as JSON.';
+  const lines = ['# Written by the dashboard\'s Settings page. Read by the node at each start.'];
+  for (const s of SETTINGS) {
+    const v = input[s.key];
+    if (s.bool ? v !== 0 && v !== 1 : !Number.isInteger(v) || v < s.min || v > s.max) {
+      return s.bool ? `${s.key} must be on or off.` : `${s.key} must be a whole number from ${s.min} to ${s.max}.`;
+    }
+    lines.push(`${s.key}=${v}`);
+  }
+  const tmp = `${SETTINGS_FILE}.tmp`;
+  fs.writeFileSync(tmp, lines.join('\n') + '\n', { mode: 0o644 });
+  fs.renameSync(tmp, SETTINGS_FILE);
+  cachedStatus.invalidate();
+  await rpcBatch([['stop']]);
+  return null;
+}
+
+async function trustedClient(req) {
+  if (!TRUSTED_PROXY) return true;
+  const peer = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  try {
+    const addrs = await dns.lookup(TRUSTED_PROXY, { all: true });
+    return addrs.some((a) => a.address.replace(/^::ffff:/, '') === peer);
+  } catch {
+    return false;
+  }
+}
+
+async function settingsPost(req, res) {
+  if (!SETTINGS_FILE) return sendJson(res, 404, { error: 'Settings are not enabled.' });
+  // A form on another site cannot send JSON, and a script there is stopped by the Origin check
+  const origin = req.headers.origin;
+  if (!/^application\/json\b/.test(req.headers['content-type'] || '')
+      || (origin && (() => { try { return new URL(origin).host !== req.headers.host; } catch { return true; } })())) {
+    return sendJson(res, 403, { error: 'Refused.' });
+  }
+  if (!await trustedClient(req)) return sendJson(res, 403, { error: 'Settings can only be changed through the app\'s own page.' });
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > 4096) return sendJson(res, 413, { error: 'Too large.' });
+  }
+  let input;
+  try { input = JSON.parse(body); } catch { input = null; }
+  try {
+    const error = await saveSettings(input);
+    sendJson(res, error ? 400 : 200, error ? { error } : { ok: true });
+  } catch (e) {
+    console.error(e);
+    sendJson(res, 500, { error: e instanceof RpcError ? `Saved, but the node could not be restarted: ${e.message}` : 'The settings could not be saved.' });
+  }
+}
+
 // Repeated page loads and several open tabs share one RPC round per interval
 function cached(fn, ms) {
   let at = 0;
@@ -384,7 +485,9 @@ async function api(res, fn) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  if (req.method === 'POST' && url.pathname === '/api/settings') return settingsPost(req, res);
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'text/plain', 'Method not allowed');
+  if (url.pathname === '/api/settings') return sendJson(res, 200, settingsInfo());
   if (url.pathname === '/api/status') return api(res, cachedStatus);
   if (url.pathname === '/api/blocks') return api(res, cachedBlocks);
   if (url.pathname === '/api/events') return events(req, res);
