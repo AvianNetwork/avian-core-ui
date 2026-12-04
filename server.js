@@ -232,9 +232,11 @@ async function charts(rangeName) {
 // then stops the node over RPC; its entrypoint starts it again with the new settings.
 const SETTINGS_DIR = process.env.SETTINGS_DIR || '';
 const SETTINGS_FILE = SETTINGS_DIR && path.join(SETTINGS_DIR, 'settings.conf');
-// Only requests from this host may change settings. On Umbrel it is the app proxy, which has
-// the login; other containers on the shared network reach this server without it.
-const TRUSTED_PROXY = process.env.TRUSTED_PROXY || '';
+// Only requests from these may change settings: comma-separated host names, or `gateway` for the
+// container's default gateway. On umbrelOS the proxy with the login runs on the host, so its
+// requests arrive from the gateway; other containers on the shared network connect from their
+// own addresses, without the login.
+const TRUSTED_PROXY = (process.env.TRUSTED_PROXY || '').split(',').map((s) => s.trim()).filter(Boolean);
 const MEMORY_MIB = Math.floor(os.totalmem() / 2 ** 20);
 const SETTINGS = [
   { key: 'listen', bool: true, def: 1 },
@@ -291,15 +293,34 @@ async function saveSettings(input) {
   return null;
 }
 
-async function trustedClient(req) {
-  if (!TRUSTED_PROXY) return true;
-  const peer = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+// The IPv4 default gateway, from the kernel's routing table (little-endian hex)
+function defaultGateway() {
   try {
-    const addrs = await dns.lookup(TRUSTED_PROXY, { all: true });
-    return addrs.some((a) => a.address.replace(/^::ffff:/, '') === peer);
-  } catch {
-    return false;
+    for (const line of fs.readFileSync('/proc/net/route', 'utf8').split('\n').slice(1)) {
+      const [, dest, gw] = line.trim().split(/\s+/);
+      if (dest === '00000000' && gw && gw !== '00000000') {
+        const n = parseInt(gw, 16);
+        return [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24].join('.');
+      }
+    }
+  } catch { /* not Linux */ }
+  return null;
+}
+
+async function trustedClient(req) {
+  if (!TRUSTED_PROXY.length) return true;
+  const peer = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  for (const name of TRUSTED_PROXY) {
+    if (name === 'gateway') {
+      if (peer === defaultGateway()) return true;
+      continue;
+    }
+    try {
+      const addrs = await dns.lookup(name, { all: true });
+      if (addrs.some((a) => a.address.replace(/^::ffff:/, '') === peer)) return true;
+    } catch { /* not on this network */ }
   }
+  return false;
 }
 
 async function settingsPost(req, res) {

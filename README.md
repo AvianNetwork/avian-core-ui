@@ -15,7 +15,7 @@ The dashboard has no login of its own. Run it behind something that has one (umb
 ```sh
 docker run -d -p 3000:3000 \
   -e RPC_HOST=avian-node -e RPC_PORT=7896 -e RPC_USER=avian -e RPC_PASS=change-me \
-  ghcr.io/aviannetwork/avian-core-ui:1.5.0
+  ghcr.io/aviannetwork/avian-core-ui:1.5.1
 ```
 
 | Variable | Default | Meaning |
@@ -25,13 +25,13 @@ docker run -d -p 3000:3000 \
 | `P2P_PORT` | `7895` | Shown as the node's P2P port on the Connect tab |
 | `PORT` | `3000` | Port the dashboard listens on |
 | `SETTINGS_DIR` | none | Switches on the Settings tab, which writes `settings.conf` here |
-| `TRUSTED_PROXY` | none | Host name of the proxy in front of the dashboard; only requests from it may change settings |
+| `TRUSTED_PROXY` | none | Where the proxy in front of the dashboard connects from, as comma-separated host names or `gateway` (the container's default gateway); only requests from it may change settings |
 
 ## Settings
 
 The Settings tab changes a few node settings: incoming connections, maximum connections, blocks only, the daily upload limit, the database cache, the mempool size and the transaction index. Saving writes them to `$SETTINGS_DIR/settings.conf` and stops the node over RPC. The [node image](https://github.com/AvianNetwork/avian-core-docker) reads that file at each start and starts `aviand` again after a stop over RPC, so the change takes effect within a minute or two.
 
-Changing settings needs a JSON request from the page's own origin and, with `TRUSTED_PROXY` set, a connection from that proxy. On umbrelOS that is `avian-core_app_proxy_1`, which has the Umbrel login; other containers on the same Docker network can reach the dashboard directly, without it.
+Changing settings needs a JSON request from the page's own origin and, with `TRUSTED_PROXY` set, a connection from that proxy. The Umbrel app sets `gateway,avian-core_app_proxy_1`: umbrelOS 1.x runs the proxy with the Umbrel login on the host, so its requests arrive from the Docker network's gateway, and older versions ran it as a container of that name. Other containers on the same Docker network can reach the dashboard directly, without the login, but connect from their own addresses.
 
 Without Docker: `node server.js` with Node.js 18 or later.
 
