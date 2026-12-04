@@ -45,6 +45,22 @@ function setPill(kind, text) {
   pill.textContent = text;
 }
 
+// Top line of the globe card: "Running for 20 hours"
+function setState(kind, word, extra = '') {
+  $('state-dot').className = `dot ${kind}`;
+  $('state-word').textContent = word;
+  $('state-for').textContent = extra;
+}
+
+function fmtLong(s) {
+  const units = [[86400, 'day'], [3600, 'hour'], [60, 'minute']];
+  for (const [n, name] of units) {
+    const v = Math.floor(s / n);
+    if (v >= 1) return `${v} ${name}${v === 1 ? '' : 's'}`;
+  }
+  return 'less than a minute';
+}
+
 function setBar(fraction) {
   const fill = $('bar-fill');
   if (fraction == null) { fill.classList.add('indeterminate'); fill.style.width = ''; return; }
@@ -61,15 +77,17 @@ async function getJson(path) {
 // While the node starts, RPC returns its start-up message; a trailing "N%" drives the bar
 function showStarting(message) {
   setPill('wait', 'Starting');
-  $('sync-label').textContent = 'Starting';
+  setState('', 'Starting');
   const m = /(\d+)%\s*$/.exec(message || '');
-  $('sync-pct').textContent = m ? `${m[1]}%` : '…';
+  $('sync-word').textContent = 'Starting';
+  $('sync-pct').textContent = m ? `${m[1]}%` : '';
   setBar(m ? Number(m[1]) / 100 : null);
   $('sync-note').textContent = message || 'The node is starting.';
 }
 
 function showError(message) {
   setPill('bad', 'Error');
+  setState('bad', 'Error');
   $('sync-note').textContent = message;
   setBar(0);
 }
@@ -88,15 +106,22 @@ function renderStatus(s) {
   else if (synced) setPill('ok', 'Synchronised');
   else setPill('sync', 'Synchronising');
 
+  if (!node.active) setState('bad', 'Network off');
+  else setState(synced ? 'ok' : 'sync', 'Running', `for ${fmtLong(node.uptime)}`);
+
   const pct = synced ? 100 : chain.progress * 100;
-  $('sync-label').textContent = 'Synchronisation';
+  $('sync-word').textContent = synced ? 'Synchronised' : 'Synchronising';
   $('sync-pct').textContent = synced ? '100%' : `${pct >= 99.99 ? 99.99 : pct.toFixed(2)}%`;
   setBar(synced ? 1 : chain.progress);
-  $('height').textContent = fmtInt(chain.blocks);
-  $('height-of').textContent = synced ? 'Up to date' : `of ${fmtInt(chain.headers)} headers`;
   $('sync-note').textContent = synced
-    ? `Latest block ${fmtAgo(chain.tipTime)}.`
-    : `Verifying blocks. The latest block so far is from ${new Date(chain.tipTime * 1000).toLocaleDateString()}.`;
+    ? `Block ${fmtInt(chain.blocks)} · latest block ${fmtAgo(chain.tipTime)}`
+    : `Block ${fmtInt(chain.blocks)} of ${fmtInt(chain.headers)} · verifying blocks from ${new Date(chain.tipTime * 1000).toLocaleDateString()}`;
+
+  const placed = s.peers.filter((p) => p.place).map((p) => ({ ...p.place, inbound: p.inbound }));
+  if (window.avianGlobe) window.avianGlobe.update(node.home, placed);
+  const off = s.peers.length - placed.length;
+  $('globe-note').textContent = !s.peers.length ? ''
+    : `${placed.length} of ${s.peers.length} peers on the map${off ? ` · ${off} not located (Tor, I2P or private)` : ''}`;
 
   $('peers').textContent = fmtInt(node.connections);
   $('peers-split').textContent = `${fmtInt(node.inbound)} in · ${fmtInt(node.outbound)} out`;
@@ -183,6 +208,7 @@ async function pollStatus() {
     lastUpdate = Date.now();
   } catch {
     setPill('bad', 'Offline');
+    setState('bad', 'Offline');
     $('sync-note').textContent = 'The dashboard cannot reach its server.';
   }
   $('updated').textContent = lastUpdate ? `Updated ${new Date(lastUpdate).toLocaleTimeString()}` : 'Not updated yet';

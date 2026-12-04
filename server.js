@@ -4,6 +4,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const geo = require('./geo');
 
 const PORT = Number(process.env.PORT || 3000);
 const RPC_URL = `http://${process.env.RPC_HOST || '127.0.0.1'}:${process.env.RPC_PORT || 7896}/`;
@@ -61,6 +62,13 @@ async function status() {
     ['getmininginfo'], ['uptime'], ['getnettotals'],
   ]);
   const warnings = [].concat(chain.warnings || [], net.warnings || []).filter(Boolean);
+  // Where this node is: the public address most peers say they see it at
+  const seen = new Map();
+  for (const p of peers) if (p.addrlocal) seen.set(p.addrlocal, (seen.get(p.addrlocal) || 0) + 1);
+  const candidates = [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([a]) => a)
+    .concat((net.localaddresses || []).map((a) => (a.address.includes(':') ? `[${a.address}]` : a.address)));
+  let home = null;
+  for (const a of candidates) if ((home = geo.placeOf(a))) break;
   return {
     state: 'running',
     chain: {
@@ -84,6 +92,7 @@ async function status() {
       localAddresses: (net.localaddresses || []).map((a) => `${a.address}:${a.port}`),
       bytesSent: totals.totalbytessent,
       bytesRecv: totals.totalbytesrecv,
+      home,
     },
     mempool: { txs: mempool.size, bytes: mempool.bytes, usage: mempool.usage, maxUsage: mempool.maxmempool },
     mining: {
@@ -104,6 +113,7 @@ async function status() {
       since: p.conntime,
       sent: p.bytessent,
       recv: p.bytesrecv,
+      place: geo.placeOf(p.addr),
     })),
     warnings,
   };
@@ -186,7 +196,7 @@ async function widgetSync() {
 const PUBLIC = path.join(__dirname, 'public');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8',
 };
 // Only the files present at start are served; nothing outside public/ can be named in a URL
 const FILES = new Map();
@@ -239,7 +249,7 @@ const server = http.createServer((req, res) => {
   if (!file) return send(res, 404, 'text/plain', 'Not found');
   const type = TYPES[path.extname(file)] || 'application/octet-stream';
   // Page code is revalidated so an updated image takes effect at once; fonts and logos rarely change
-  const cache = /\.(ttf|svg)$/.test(file) ? 'public, max-age=86400' : 'no-cache';
+  const cache = /\.(ttf|svg)$|globe-land\.json$/.test(file) ? 'public, max-age=86400' : 'no-cache';
   send(res, 200, type, fs.readFileSync(file), { 'Cache-Control': cache });
 });
 

@@ -59,10 +59,21 @@ main { display: grid; gap: 14px; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
 
-.hero { padding: 22px 24px; }
-.hero-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
-.hero-side { text-align: right; }
-.bar { height: 10px; border-radius: 999px; background: var(--card-2); overflow: hidden; margin-bottom: 10px; }
+.card.hero { position: relative; overflow: hidden; padding: 0; min-height: 360px; background: #0a161b; }
+.globe { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Keeps the text readable where it overlaps the globe */
+.hero::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, rgba(10, 22, 27, 0.9) 0%, rgba(10, 22, 27, 0.55) 34%, rgba(10, 22, 27, 0) 58%); }
+.hero-body { position: relative; z-index: 1; min-height: 360px; display: flex; flex-direction: column; justify-content: space-between; padding: 22px 24px; pointer-events: none; }
+.hero-foot { max-width: 440px; }
+.state { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 10px currentColor; color: var(--warn); }
+.dot.ok { background: var(--mint); color: var(--mint); }
+.dot.sync { background: var(--turquoise); color: var(--turquoise); }
+.dot.bad { background: var(--bad); color: var(--bad); }
+#state-word { font-weight: 700; }
+.globe-note { position: absolute; z-index: 1; right: 14px; bottom: 14px; margin: 0; padding: 3px 10px; border-radius: 999px; background: rgba(10, 22, 27, 0.75); }
+.globe-note:empty { display: none; }
+.bar { height: 8px; border-radius: 999px; background: rgba(34, 64, 74, 0.8); overflow: hidden; margin: 14px 0 10px; }
 .bar-fill { height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--turquoise), var(--mint)); transition: width 0.6s ease; }
 .bar-fill.indeterminate { width: 30%; animation: slide 1.4s ease-in-out infinite; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
@@ -120,7 +131,11 @@ footer { padding-top: 22px; padding-bottom: 28px; text-align: center; }
 }
 @media (max-width: 560px) {
   .tiles.two { grid-template-columns: minmax(0, 1fr); }
-  .big { font-size: 36px; }
+  .big { font-size: 32px; }
+  .card.hero, .hero-body { min-height: 340px; }
+  .hero::after { background: linear-gradient(0deg, rgba(10, 22, 27, 0.92) 0%, rgba(10, 22, 27, 0.5) 45%, rgba(10, 22, 27, 0.2) 100%); }
+  .hero-body { padding: 18px; }
+  .globe-note { display: none; }
   .mid { font-size: 20px; }
   .blocks li { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "h algo" "hash when"; gap: 4px 12px; }
   .blocks .algo { justify-self: end; }

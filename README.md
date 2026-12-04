@@ -4,6 +4,8 @@ A small web dashboard for an Avian Core node: synchronisation, peers, mempool, t
 
 Plain Node.js, no npm packages. The browser never talks to the node: `server.js` makes only read-only RPC calls (`getblockchaininfo`, `getnetworkinfo`, `getpeerinfo`, `getmempoolinfo`, `getmininginfo`, `uptime`, `getnettotals`, `getblockcount`, `getblockhash`, `getblockheader`) and serves the results to the page in `public/`.
 
+The top card is a globe with a line from the node to each of its peers. The node's own spot comes from the public address its peers report seeing it at (`addrlocal` in `getpeerinfo`). Locations are by country only: `geo.js` looks each address up in a table shipped in the image, so no address is sent anywhere. Peers on Tor, I2P or a private network are not drawn.
+
 The dashboard has no login of its own. Run it behind something that has one (umbrelOS puts its own login in front of every app), or only on a network you trust. It never sends the RPC password to the browser.
 
 ## Running
@@ -11,7 +13,7 @@ The dashboard has no login of its own. Run it behind something that has one (umb
 ```sh
 docker run -d -p 3000:3000 \
   -e RPC_HOST=avian-node -e RPC_PORT=7896 -e RPC_USER=avian -e RPC_PASS=change-me \
-  ghcr.io/aviannetwork/avian-core-ui:1.0.0
+  ghcr.io/aviannetwork/avian-core-ui:1.2.0
 ```
 
 | Variable | Default | Meaning |
@@ -25,6 +27,21 @@ Without Docker: `node server.js` with Node.js 18 or later.
 
 Images are published to `ghcr.io/aviannetwork/avian-core-ui:<version>` by the `Publish image` workflow.
 
+## Map data
+
+`public/globe-land.json`, `geo/countries.json` and `geo/ip-country.bin.gz` are built by `tools/build-geo.js` from:
+
+- [DB-IP IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite), `dbip-country-lite-YYYY-MM.csv.gz`, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The page credits DB-IP as the licence requires.
+- [Natural Earth](https://www.naturalearthdata.com) `ne_110m_land.geojson` and `ne_50m_admin_0_countries.geojson` from [nvkelso/natural-earth-vector](https://github.com/nvkelso/natural-earth-vector), public domain.
+
+To refresh the IP data, download the month's file and run:
+
+```sh
+node tools/build-geo.js dbip-country-lite-YYYY-MM.csv.gz ne_110m_land.geojson ne_50m_admin_0_countries.geojson
+```
+
+The current table is from December 2026.
+
 ## Licence
 
-The code is MIT, see [LICENSE](LICENSE). The Inter font in `public/fonts` is under the SIL Open Font License (`Inter-LICENSE.txt`). The Avian logomarks in `public/` are brand assets of the Avian Network; see https://brand.avn.network for how they may be used.
+The code is MIT, see [LICENSE](LICENSE). The IP to country data is from DB-IP under CC BY 4.0 (see above). The Inter font in `public/fonts` is under the SIL Open Font License (`Inter-LICENSE.txt`). The Avian logomarks in `public/` are brand assets of the Avian Network; see https://brand.avn.network for how they may be used.

@@ -6,6 +6,7 @@
   <title>Avian Core</title>
   <link rel="icon" href="logomark-gradient.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <script src="globe.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -22,19 +23,17 @@
 
   <main>
     <section class="card hero">
-      <div class="hero-head">
-        <div>
-          <p class="label" id="sync-label">Synchronisation</p>
-          <p class="big"><span id="sync-pct">–</span></p>
-        </div>
-        <div class="hero-side">
-          <p class="label">Block height</p>
-          <p class="mid mono" id="height">–</p>
-          <p class="muted small" id="height-of"></p>
+      <canvas id="globe" class="globe" role="img" aria-label="Globe with a line from this node to each peer"></canvas>
+      <div class="hero-body">
+        <p class="state"><span id="state-dot" class="dot"></span><span id="state-word">Connecting</span> <span id="state-for" class="muted"></span></p>
+        <div class="hero-foot">
+          <p class="label" id="sync-label">Blockchain</p>
+          <p class="big"><span id="sync-word">Waiting</span> <span id="sync-pct" class="muted"></span></p>
+          <div class="bar"><div id="bar-fill" class="bar-fill"></div></div>
+          <p class="muted small" id="sync-note">Waiting for the node.</p>
         </div>
       </div>
-      <div class="bar"><div id="bar-fill" class="bar-fill"></div></div>
-      <p class="muted small" id="sync-note">Waiting for the node.</p>
+      <p class="globe-note small muted" id="globe-note"></p>
     </section>
 
     <div id="warnings"></div>
@@ -98,7 +97,8 @@
   </main>
 
   <footer class="muted small">
-    <span id="updated">Not updated yet</span> · <a href="https://avn.network" target="_blank" rel="noopener noreferrer">avn.network</a>
+    <span id="updated">Not updated yet</span> · <a href="https://avn.network" target="_blank" rel="noopener noreferrer">avn.network</a><br>
+    Peer locations are approximate, by country, looked up on this device. <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">IP Geolocation by DB-IP</a>
   </footer>
 </body>
 </html>
