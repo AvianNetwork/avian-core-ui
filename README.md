@@ -13,7 +13,7 @@ The dashboard has no login of its own. Run it behind something that has one (umb
 ```sh
 docker run -d -p 3000:3000 \
   -e RPC_HOST=avian-node -e RPC_PORT=7896 -e RPC_USER=avian -e RPC_PASS=change-me \
-  ghcr.io/aviannetwork/avian-core-ui:1.2.0
+  ghcr.io/aviannetwork/avian-core-ui:1.3.0
 ```
 
 | Variable | Default | Meaning |

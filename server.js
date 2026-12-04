@@ -27,7 +27,7 @@ class RpcError extends Error {
 }
 
 // One JSON-RPC batch: [[method, params], ...] -> results in the same order
-async function rpcBatch(calls) {
+async function rpcBatch(calls, timeoutMs = 15000) {
   const body = JSON.stringify(calls.map(([method, params = []], id) => ({ jsonrpc: '1.0', id, method, params })));
   let res;
   try {
@@ -35,7 +35,7 @@ async function rpcBatch(calls) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: RPC_AUTH },
       body,
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     throw new RpcError('unreachable', 'The node is not answering yet.');
@@ -136,15 +136,64 @@ async function latestBlocks() {
 function cached(fn, ms) {
   let at = 0;
   let pending = null;
-  return () => {
+  const get = () => {
     if (pending && Date.now() - at < ms) return pending;
     at = Date.now();
     pending = fn().catch((e) => { at = 0; throw e; });
     return pending;
   };
+  get.invalidate = () => { at = 0; };
+  return get;
 }
 const cachedStatus = cached(status, 2000);
 const cachedBlocks = cached(latestBlocks, 5000);
+
+// Live updates: one long-poll on the node for every open page, passed on as server-sent events
+const clients = new Set();
+const MAX_CLIENTS = 64;
+
+function broadcast(event, data) {
+  const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of clients) res.write(msg);
+}
+
+async function watchBlocks() {
+  let tip = null;
+  for (;;) {
+    try {
+      if (!tip) [tip] = await rpcBatch([['getbestblockhash']]);
+      // Returns when the tip moves away from `tip`, or with the same tip after 30 s
+      const [block] = await rpcBatch([['waitfornewblock', [30000, tip]]], 45000);
+      if (block && block.hash && block.hash !== tip) {
+        tip = block.hash;
+        cachedStatus.invalidate();
+        cachedBlocks.invalidate();
+        broadcast('block', { height: block.height, hash: block.hash });
+      }
+      // While syncing blocks arrive many times a second; one event a second is plenty
+      await sleep(1000);
+    } catch {
+      tip = null;
+      await sleep(5000);
+    }
+  }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function events(req, res) {
+  if (clients.size >= MAX_CLIENTS) return send(res, 503, 'text/plain', 'Too many open pages');
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Accel-Buffering': 'no',
+    ...SECURITY_HEADERS,
+  });
+  res.write('retry: 5000\n\n');
+  clients.add(res);
+  // Proxies close connections that stay silent for too long
+  const ping = setInterval(() => res.write(': ping\n\n'), 25000);
+  req.on('close', () => { clearInterval(ping); clients.delete(res); });
+}
 
 // Widgets for the umbrelOS home screen. umbreld fetches these on the app network and draws
 // them; `text` and `subtext` of a four-stats item are a value and its unit.
@@ -242,6 +291,7 @@ const server = http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'text/plain', 'Method not allowed');
   if (url.pathname === '/api/status') return api(res, cachedStatus);
   if (url.pathname === '/api/blocks') return api(res, cachedBlocks);
+  if (url.pathname === '/api/events') return events(req, res);
   if (url.pathname === '/api/connect') return sendJson(res, 200, CONNECT);
   if (url.pathname === '/api/widget/stats') return widgetStats().then((w) => sendJson(res, 200, w));
   if (url.pathname === '/api/widget/sync') return widgetSync().then((w) => sendJson(res, 200, w));
@@ -254,5 +304,6 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, () => console.log(`Avian Core dashboard on port ${PORT}, node RPC at ${RPC_URL}`));
+watchBlocks();
 // Node as PID 1 ignores SIGTERM unless told otherwise; nothing here needs flushing
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));

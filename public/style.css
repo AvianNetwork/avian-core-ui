@@ -109,6 +109,9 @@ code { background: var(--card-2); padding: 3px 8px; border-radius: 6px; overflow
 .blocks .hash { grid-area: hash; min-width: 0; }
 .blocks .when { grid-area: when; }
 .blocks li:last-child { border-bottom: 0; }
+.blocks li.new { animation: arrive 2.4s ease-out; }
+@keyframes arrive { from { background: rgba(52, 245, 198, 0.16); } to { background: transparent; } }
+#updated.live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--mint); margin-right: 6px; vertical-align: 1px; }
 .blocks .h { font-weight: 700; }
 .blocks .algo { justify-self: start; }
 .blocks .hash { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -144,5 +147,6 @@ footer { padding-top: 22px; padding-bottom: 28px; text-align: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bar-fill { transition: none; }
+  .blocks li.new { animation: none; background: rgba(52, 245, 198, 0.08); }
   .bar-fill.indeterminate { animation: none; width: 100%; opacity: 0.4; }
 }

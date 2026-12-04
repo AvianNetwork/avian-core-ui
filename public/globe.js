@@ -149,16 +149,40 @@
       stroke(a.pts, tail, head);
     }
     for (const p of peers) marker(p.lat, p.lng, 2.6, p.inbound ? '#34f5c6' : '#34e2d5');
+    // A ring spreading from this node when it accepts a new block
+    const since = now - rippleAt;
+    if (home && since < RIPPLE_MS && !still.matches) {
+      const p = project(home.lat, home.lng);
+      if (p.z > 0) {
+        const [x, y] = screen(p);
+        const t = since / RIPPLE_MS;
+        ctx.strokeStyle = `rgba(52, 245, 198, ${(0.9 * (1 - t)).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(x, y, 5 + t * geom.r * 0.22, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+    }
     if (home) {
       marker(home.lat, home.lng, 7, 'rgba(255, 255, 255, 0.18)');
       marker(home.lat, home.lng, 4, '#ffffff');
     }
   }
 
+  const RIPPLE_MS = 1800;
+  let rippleAt = -Infinity;
+  let rippling = false;
+
   function loop(now) {
     if (!running) return;
     draw(now);
     requestAnimationFrame(loop);
+  }
+  // Without arcs nothing else animates, so the ripple runs its own frames
+  function rippleLoop(now) {
+    draw(now);
+    if (!running && now - rippleAt < RIPPLE_MS) requestAnimationFrame(rippleLoop);
+    else { rippling = false; if (!running) draw(); }
   }
   function start() {
     const animate = arcs.length > 0 && !still.matches;
@@ -171,6 +195,11 @@
 
   // Called by app.js with each status: node.home and the peers that have a place
   window.avianGlobe = {
+    block() {
+      if (still.matches || !home) return;
+      rippleAt = performance.now();
+      if (!running && !rippling) { rippling = true; requestAnimationFrame(rippleLoop); }
+    },
     update(nextHome, nextPeers) {
       const key = (p) => (p ? `${p.lat},${p.lng}` : '');
       const changed = key(nextHome) !== key(home) || nextPeers.map(key).join() !== peers.map(key).join();

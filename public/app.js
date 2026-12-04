@@ -193,9 +193,11 @@ function renderBlocks(blocks) {
     when.className = 'when small';
     when.textContent = `${fmtInt(b.txs)} tx · ${fmtAgo(b.time)}`;
     li.append(h, algo, hash, when);
+    if (b.hash === newHash) li.className = 'new';
     return li;
   });
   $('blocks').replaceChildren(...items);
+  newHash = null; // highlight once, not again on the next poll
 }
 
 let lastUpdate = 0;
@@ -211,7 +213,13 @@ async function pollStatus() {
     setState('bad', 'Offline');
     $('sync-note').textContent = 'The dashboard cannot reach its server.';
   }
-  $('updated').textContent = lastUpdate ? `Updated ${new Date(lastUpdate).toLocaleTimeString()}` : 'Not updated yet';
+  showUpdated();
+}
+
+function showUpdated() {
+  const when = lastUpdate ? `Updated ${new Date(lastUpdate).toLocaleTimeString()}` : 'Not updated yet';
+  $('updated').textContent = live ? `Live · ${when}` : when;
+  $('updated').classList.toggle('live', live);
 }
 
 async function pollBlocks() {
@@ -257,8 +265,27 @@ document.querySelectorAll('.tabs button').forEach((btn) => btn.addEventListener(
   });
 }));
 
+// Live updates: the server sends an event the moment the node accepts a block
+let live = false;
+let newHash = null;
+function connectEvents() {
+  if (!window.EventSource) return;
+  const es = new EventSource('api/events');
+  es.onopen = () => { live = true; showUpdated(); };
+  es.onerror = () => { live = false; showUpdated(); }; // EventSource reconnects by itself
+  es.addEventListener('block', (e) => {
+    try { newHash = JSON.parse(e.data).hash; } catch { newHash = null; }
+    pollStatus();
+    pollBlocks();
+    if (window.avianGlobe) window.avianGlobe.block();
+  });
+}
+
 pollStatus();
 pollBlocks();
 loadConnect();
+connectEvents();
 setInterval(pollStatus, STATUS_MS);
-setInterval(pollBlocks, BLOCKS_MS);
+// Without live updates the list is polled; with them this only catches up after a reconnect
+setInterval(() => { if (!live) pollBlocks(); }, BLOCKS_MS);
+setInterval(() => { if (live) pollBlocks(); }, BLOCKS_MS * 8);
