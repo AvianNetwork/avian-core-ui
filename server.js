@@ -167,8 +167,10 @@ async function syncHistory() {
   for (let h = history.length ? next : tip + 1; h <= tip; h += CHUNK) {
     history.push(...await readHeaders(h, Math.min(tip, h + CHUNK - 1)));
   }
-  // Back to 7 days before the tip, a chunk at a time so the shorter range is ready first
-  const keepFrom = () => (history.length ? history[history.length - 1].time - KEEP : 0);
+  // Back to 7 days before the tip, a chunk at a time so the shorter range is ready first. The
+  // chart's first bucket starts at a bucket boundary up to one bucket earlier, plus an hour for
+  // block times that run behind the clock.
+  const keepFrom = () => (history.length ? history[history.length - 1].time - KEEP - RANGES['7d'].bucket : 0);
   if (!history.length) history = await readHeaders(Math.max(0, tip - CHUNK + 1), tip);
   while (history[0].height > 0 && history[0].time > keepFrom()) {
     const to = history[0].height - 1;
