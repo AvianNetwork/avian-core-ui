@@ -1,18 +1,25 @@
 'use strict';
 // Builds the globe's data from public sources. Run by hand when the IP data is refreshed:
-//   node tools/build-geo.js <dbip-country-lite-YYYY-MM.csv.gz> <ne_110m_land.geojson> <ne_50m_admin_0_countries.geojson>
-// Sources: DB-IP IP to Country Lite (CC BY 4.0, https://db-ip.com) and Natural Earth (public domain).
-// Writes public/globe-land.json, geo/countries.json and geo/ip-country.bin.gz.
+//   node tools/build-geo.js <dbip-city-lite-YYYY-MM.csv.gz> [ne_110m_land.geojson]
+// Sources: DB-IP IP to City Lite (CC BY 4.0, https://db-ip.com) and Natural Earth (public domain).
+// Writes geo/ip-place.bin.gz, and public/globe-land.json when the land file is given.
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const readline = require('node:readline');
 
-const [dbipPath, landPath, countriesPath] = process.argv.slice(2);
-if (!countriesPath) {
-  console.error('usage: node tools/build-geo.js <dbip.csv.gz> <ne_110m_land.geojson> <ne_50m_admin_0_countries.geojson>');
+const [dbipPath, landPath] = process.argv.slice(2);
+if (!dbipPath) {
+  console.error('usage: node tools/build-geo.js <dbip-city-lite.csv.gz> [ne_110m_land.geojson]');
   process.exit(1);
 }
 const ROOT = path.join(__dirname, '..');
+
+// Places are rounded to this many degrees, about a pixel on the globe, so a city's ranges share one
+const STEP = 0.25;
+// IPv4 is keyed by /24 and IPv6 by /48. Both put about 98% of addresses where DB-IP does;
+// IPv6 by /32 would save 2.7 MB but places only half of them.
+const V6_BITS = 48n;
 
 const polygonsOf = (geom) => (geom.type === 'Polygon' ? [geom.coordinates] : geom.type === 'MultiPolygon' ? geom.coordinates : []);
 
@@ -34,10 +41,10 @@ function buildLand() {
     const ys = rings[0].map((p) => p[1]);
     return { rings, minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
   });
-  const STEP = 1.25;
+  const STEP_LAND = 1.25;
   const out = [];
-  for (let lat = -90 + STEP / 2; lat < 90; lat += STEP) {
-    const n = Math.max(1, Math.round((360 * Math.cos((lat * Math.PI) / 180)) / STEP));
+  for (let lat = -90 + STEP_LAND / 2; lat < 90; lat += STEP_LAND) {
+    const n = Math.max(1, Math.round((360 * Math.cos((lat * Math.PI) / 180)) / STEP_LAND));
     for (let k = 0; k < n; k++) {
       const lng = -180 + (k + 0.5) * (360 / n);
       // Antarctica's outline in this dataset wraps the pole, which ray casting gets wrong
@@ -54,89 +61,113 @@ function buildLand() {
   console.log(`land: ${out.length / 2} dots`);
 }
 
-// Label point of each country and a spread radius (degrees) from its largest landmass
-function buildCountries() {
-  const data = JSON.parse(fs.readFileSync(countriesPath, 'utf8'));
-  const out = {};
-  for (const f of data.features) {
-    const p = f.properties;
-    const code = [p.ISO_A2_EH, p.ISO_A2].find((c) => /^[A-Z]{2}$/.test(c || ''));
-    if (!code || out[code]) continue;
-    let best = 0;
-    for (const rings of polygonsOf(f.geometry)) {
-      const xs = rings[0].map((q) => q[0]);
-      const ys = rings[0].map((q) => q[1]);
-      const area = (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys));
-      best = Math.max(best, area);
-    }
-    const r = Math.min(5, Math.max(0.3, Math.sqrt(best) / 5));
-    out[code] = [+p.LABEL_Y.toFixed(2), +p.LABEL_X.toFixed(2), +r.toFixed(2)];
-  }
-  // Territories that DB-IP lists on their own but Natural Earth counts as part of another country
-  const EXTRA = {
-    RE: [-21.13, 55.53], GI: [36.14, -5.35], YT: [-12.83, 45.17], MQ: [14.64, -61.02], GP: [16.25, -61.58],
-    GF: [3.93, -53.13, 1], TK: [-9.2, -171.85], CC: [-12.16, 96.87], BQ: [12.18, -68.25], UM: [19.28, 166.65],
-    BV: [-54.42, 3.36], SJ: [78.22, 15.65, 1], CX: [-10.49, 105.62],
-  };
-  for (const [code, [lat, lng, r = 0.3]] of Object.entries(EXTRA)) out[code] ??= [lat, lng, r];
-  fs.mkdirSync(path.join(ROOT, 'geo'), { recursive: true });
-  fs.writeFileSync(path.join(ROOT, 'geo', 'countries.json'), JSON.stringify(out));
-  console.log(`countries: ${Object.keys(out).length}`);
-}
-
-function v6ToTop64(s) {
+const v4ToInt = (s) => s.split('.').reduce((acc, o) => acc * 256 + Number(o), 0);
+function v6ToBig(s) {
   const [head, tail = ''] = s.split('::');
   const h = head ? head.split(':') : [];
   const t = tail ? tail.split(':') : [];
   const groups = s.includes('::') ? [...h, ...Array(8 - h.length - t.length).fill('0'), ...t] : h;
-  return groups.slice(0, 4).reduce((acc, g) => (acc << 16n) | BigInt(parseInt(g || '0', 16)), 0n);
+  return groups.reduce((acc, g) => (acc << 16n) | BigInt(parseInt(g || '0', 16)), 0n);
 }
-const v4ToInt = (s) => s.split('.').reduce((acc, o) => acc * 256 + Number(o), 0);
+const UNIT_BITS = { 4: 8n, 6: 128n - V6_BITS };
+const addrOf = (f, ip) => (f === 4 ? BigInt(v4ToInt(ip)) : v6ToBig(ip));
 
-// IP table: sorted range starts and a country index per range. IPv6 keeps the top 64 bits.
-// Format: "AVGEO1", u16 count + 2-byte codes, then per family u32 count, starts, u8 indexes.
-function buildIpTable() {
-  const rows = zlib.gunzipSync(fs.readFileSync(dbipPath)).toString('utf8').split('\n');
+function varints(values) {
+  const out = [];
+  let prev = 0;
+  for (const v of values) {
+    let n = v - prev;
+    prev = v;
+    while (n >= 128) { out.push((n % 128) | 128); n = Math.floor(n / 128); }
+    out.push(n);
+  }
+  return Buffer.from(out);
+}
+
+// Format "AVGEO2", gzipped:
+//   u16 country count, 2-byte codes
+//   u32 place count, per place u8 country index, i16 lat*100, i16 lng*100 (place 0 is unknown)
+//   per family (v4 then v6): u32 range count, u32 byte length of the starts, the starts as
+//   varint deltas, then a u16 place per range. A range runs until the next one starts.
+async function buildIpTable() {
   const codes = ['ZZ'];
   const codeIndex = new Map([['ZZ', 0]]);
-  const fam = { 4: { starts: [], idx: [], next: 0n }, 6: { starts: [], idx: [], next: 0n } };
-  const push = (f, start, i) => {
-    const t = fam[f];
-    if (t.idx.length && t.idx[t.idx.length - 1] === i) return;
-    t.starts.push(start);
-    t.idx.push(i);
+  const places = [[0, 0, 0]];
+  const placeIndex = new Map([['ZZ', 0]]);
+  // A /24 or /32 shared by several places goes to the one covering most of it
+  const fam = { 4: { keys: [], ids: [], next: 0, unit: -1, share: new Map() }, 6: { keys: [], ids: [], next: 0, unit: -1, share: new Map() } };
+  const emit = (t, key, id) => {
+    if (key > t.next && t.ids[t.ids.length - 1] !== 0) { t.keys.push(t.next); t.ids.push(0); }
+    if (t.ids[t.ids.length - 1] !== id) { t.keys.push(key); t.ids.push(id); }
+    t.next = key + 1;
   };
-  for (const line of rows) {
+  const settle = (t) => {
+    if (t.unit < 0) return;
+    let best = 0, most = -1n;
+    for (const [id, n] of t.share) if (n > most) { most = n; best = id; }
+    emit(t, t.unit, best);
+    t.unit = -1;
+    t.share.clear();
+  };
+  const add = (t, unit, id, n) => {
+    if (unit !== t.unit) { settle(t); t.unit = unit; }
+    t.share.set(id, (t.share.get(id) || 0n) + n);
+  };
+  const rl = readline.createInterface({ input: fs.createReadStream(dbipPath).pipe(zlib.createGunzip()), crlfDelay: Infinity });
+  for await (const line of rl) {
     if (!line) continue;
-    const [from, to, cc] = line.split(',');
+    // start,end,continent,country,region,city,lat,lng; region and city may hold quoted commas
+    const parts = line.split(',');
+    const [from, to, , cc] = parts;
+    const lat = Math.round(Number(parts[parts.length - 2]) / STEP) * STEP;
+    const lng = Math.round(Number(parts[parts.length - 1]) / STEP) * STEP;
+    let id = 0;
+    if (cc !== 'ZZ' && /^[A-Z]{2}$/.test(cc)) {
+      const key = `${cc}:${lat}:${lng}`;
+      if (!placeIndex.has(key)) {
+        if (!codeIndex.has(cc)) { codeIndex.set(cc, codes.length); codes.push(cc); }
+        placeIndex.set(key, places.length);
+        places.push([codeIndex.get(cc), Math.round(lat * 100), Math.round(lng * 100)]);
+      }
+      id = placeIndex.get(key);
+    }
     const f = from.includes(':') ? 6 : 4;
-    const start = f === 6 ? v6ToTop64(from) : BigInt(v4ToInt(from));
-    const end = f === 6 ? v6ToTop64(to) : BigInt(v4ToInt(to));
     const t = fam[f];
-    if (start > t.next) push(f, t.next, 0); // gap: unknown
-    if (start < t.next) { if (end < t.next) continue; } // overlaps after truncation to 64 bits
-    if (!codeIndex.has(cc)) { codeIndex.set(cc, codes.length); codes.push(cc); }
-    push(f, start < t.next ? t.next : start, codeIndex.get(cc));
-    t.next = end + 1n;
+    const bits = UNIT_BITS[f], a = addrOf(f, from), b = addrOf(f, to);
+    const s = Number(a >> bits), e = Number(b >> bits);
+    if (s === e) { add(t, s, id, b - a + 1n); continue; }
+    add(t, s, id, (BigInt(s + 1) << bits) - a);
+    settle(t);
+    if (e > s + 1) emit(t, s + 1, id);
+    t.next = e;
+    add(t, e, id, b - (BigInt(e) << bits) + 1n);
   }
-  const parts = [Buffer.from('AVGEO1'), Buffer.alloc(2)];
-  parts[1].writeUInt16BE(codes.length);
-  parts.push(Buffer.from(codes.join(''), 'latin1'));
+  settle(fam[4]);
+  settle(fam[6]);
+  if (places.length > 65535) throw new Error(`${places.length} places do not fit a u16`);
+
+  const head = Buffer.alloc(2);
+  head.writeUInt16BE(codes.length);
+  const placeBuf = Buffer.alloc(4 + places.length * 5);
+  placeBuf.writeUInt32BE(places.length);
+  places.forEach(([c, la, ln], i) => { placeBuf.writeUInt8(c, 4 + i * 5); placeBuf.writeInt16BE(la, 5 + i * 5); placeBuf.writeInt16BE(ln, 7 + i * 5); });
+  const parts = [Buffer.from('AVGEO2'), head, Buffer.from(codes.join(''), 'latin1'), placeBuf];
   for (const f of [4, 6]) {
     const t = fam[f];
-    const n = Buffer.alloc(4);
-    n.writeUInt32BE(t.starts.length);
-    const width = f === 4 ? 4 : 8;
-    const starts = Buffer.alloc(t.starts.length * width);
-    t.starts.forEach((s, i) => (f === 4 ? starts.writeUInt32BE(Number(s), i * 4) : starts.writeBigUInt64BE(s, i * 8)));
-    parts.push(n, starts, Buffer.from(t.idx));
-    console.log(`IPv${f}: ${t.starts.length} ranges`);
+    const starts = varints(t.keys);
+    const counts = Buffer.alloc(8);
+    counts.writeUInt32BE(t.keys.length);
+    counts.writeUInt32BE(starts.length, 4);
+    const ids = Buffer.alloc(t.ids.length * 2);
+    t.ids.forEach((v, i) => ids.writeUInt16BE(v, i * 2));
+    parts.push(counts, starts, ids);
+    console.log(`IPv${f}: ${t.keys.length} ranges`);
   }
   const gz = zlib.gzipSync(Buffer.concat(parts), { level: 9 });
-  fs.writeFileSync(path.join(ROOT, 'geo', 'ip-country.bin.gz'), gz);
-  console.log(`ip table: ${codes.length} codes, ${gz.length} bytes gzipped`);
+  fs.mkdirSync(path.join(ROOT, 'geo'), { recursive: true });
+  fs.writeFileSync(path.join(ROOT, 'geo', 'ip-place.bin.gz'), gz);
+  console.log(`ip table: ${codes.length} countries, ${places.length} places, ${gz.length} bytes gzipped`);
 }
 
-buildLand();
-buildCountries();
-buildIpTable();
+if (landPath) buildLand();
+buildIpTable().catch((e) => { console.error(e); process.exit(1); });

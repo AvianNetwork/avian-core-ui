@@ -6,7 +6,7 @@ Plain Node.js, no npm packages. The browser never talks to the node: `server.js`
 
 The Charts tab shows the last 24 hours or 7 days: hashrate and difficulty of each algorithm, blocks found by each against the 30 second target, and transactions. The server reads the headers of the last 7 days the first time the tab is opened (about 20,000 blocks, read in batches of 1,000), keeps them in memory and adds each new block. Hashrate is estimated from the difficulty of the blocks found.
 
-The top card is a globe with a line from the node to each of its peers. The node's own spot comes from the public address its peers report seeing it at (`addrlocal` in `getpeerinfo`). Locations are by country only: `geo.js` looks each address up in a table shipped in the image, so no address is sent anywhere. Peers on Tor, I2P or a private network are not drawn.
+The top card is a slowly turning globe with a line from the node to each of its peers (it stays still for anyone whose system asks for reduced motion). The node's own spot comes from the public address its peers report seeing it at (`addrlocal` in `getpeerinfo`). Each address is placed at the nearest city DB-IP knows, rounded to a quarter of a degree: `geo.js` looks it up in a table shipped in the image, so no address is sent anywhere. Peers on Tor, I2P or a private network are not drawn.
 
 The dashboard has no login of its own. Run it behind something that has one (umbrelOS puts its own login in front of every app), or only on a network you trust. It never sends the RPC password to the browser.
 
@@ -40,19 +40,22 @@ Images are published to `ghcr.io/aviannetwork/avian-core-ui:<version>` by the `P
 
 ## Map data
 
-`public/globe-land.json`, `geo/countries.json` and `geo/ip-country.bin.gz` are built by `tools/build-geo.js` from:
+`geo/ip-place.bin.gz` and `public/globe-land.json` are built by `tools/build-geo.js` from:
 
-- [DB-IP IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite), `dbip-country-lite-YYYY-MM.csv.gz`, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The page credits DB-IP as the licence requires.
-- [Natural Earth](https://www.naturalearthdata.com) `ne_110m_land.geojson` and `ne_50m_admin_0_countries.geojson` from [nvkelso/natural-earth-vector](https://github.com/nvkelso/natural-earth-vector), public domain.
+- [DB-IP IP to City Lite](https://db-ip.com/db/download/ip-to-city-lite), `dbip-city-lite-YYYY-MM.csv.gz`, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The page credits DB-IP as the licence requires.
+- [Natural Earth](https://www.naturalearthdata.com) `ne_110m_land.geojson` from [nvkelso/natural-earth-vector](https://github.com/nvkelso/natural-earth-vector), public domain.
 
-To refresh the IP data, download the month's file and run:
+The table keys IPv4 by /24 and IPv6 by /48, each block taking the place that covers most of it. Checked against the source, about 98% of addresses land where DB-IP puts them. It is 7 MB gzipped and about 50 MB in memory.
+
+To refresh the IP data, download the month's file (about 85 MB) and run the first line; the land only needs the second argument when it changes:
 
 ```sh
-node tools/build-geo.js dbip-country-lite-YYYY-MM.csv.gz ne_110m_land.geojson ne_50m_admin_0_countries.geojson
+node tools/build-geo.js dbip-city-lite-YYYY-MM.csv.gz
+node tools/build-geo.js dbip-city-lite-YYYY-MM.csv.gz ne_110m_land.geojson
 ```
 
 The current table is from December 2026.
 
 ## Licence
 
-The code is MIT, see [LICENSE](LICENSE). The IP to country data is from DB-IP under CC BY 4.0 (see above). The Inter font in `public/fonts` is under the SIL Open Font License (`Inter-LICENSE.txt`). The Avian logomarks in `public/` are brand assets of the Avian Network; see https://brand.avn.network for how they may be used.
+The code is MIT, see [LICENSE](LICENSE). The IP to city data is from DB-IP under CC BY 4.0 (see above). The Inter font in `public/fonts` is under the SIL Open Font License (`Inter-LICENSE.txt`). The Avian logomarks in `public/` are brand assets of the Avian Network; see https://brand.avn.network for how they may be used.
