@@ -160,6 +160,8 @@ code { background: var(--card-2); padding: 3px 8px; border-radius: 6px; overflow
 .setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .setting label { font-weight: 700; }
 .setting p { grid-column: 1 / -1; max-width: 560px; }
+.setting input[type="text"] { font: inherit; width: 240px; color: var(--ink); background: var(--night); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.setting input[type="text"]:focus-visible { outline: 2px solid var(--turquoise); outline-offset: 1px; }
 .setting input[type="number"] { font: inherit; width: 130px; text-align: right; color: var(--ink); background: var(--night); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
 .setting input[type="number"]:focus-visible { outline: 2px solid var(--turquoise); outline-offset: 1px; }
 .switch { appearance: none; -webkit-appearance: none; width: 42px; height: 24px; margin: 0; border-radius: 999px; background: var(--line); position: relative; cursor: pointer; transition: background 0.15s; }

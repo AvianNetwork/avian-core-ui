@@ -20,7 +20,8 @@
   }
 
   function read() {
-    return Object.fromEntries(inputs.map((el) => [el.dataset.key, el.type === 'checkbox' ? Number(el.checked) : Number(el.value)]));
+    return Object.fromEntries(inputs.map((el) => [el.dataset.key,
+      el.type === 'checkbox' ? Number(el.checked) : el.type === 'text' ? el.value.trim() : Number(el.value)]));
   }
 
   function changed() {
@@ -35,7 +36,7 @@
     for (const el of inputs) {
       const lim = info.limits[el.dataset.key];
       const v = values[el.dataset.key];
-      if (!lim.bool && (!Number.isInteger(v) || v < lim.min || v > lim.max)) {
+      if (!lim.bool && !lim.text && (!Number.isInteger(v) || v < lim.min || v > lim.max)) {
         const label = form.querySelector(`label[for="${el.id}"]`).firstChild.textContent.trim();
         el.focus();
         return `${label} must be a whole number from ${lim.min.toLocaleString('en-US')} to ${lim.max.toLocaleString('en-US')}.`;
@@ -56,7 +57,7 @@
     if (!info.enabled) return;
     for (const el of inputs) {
       const lim = info.limits[el.dataset.key];
-      if (!lim.bool) { el.min = lim.min; el.max = lim.max; }
+      if (!lim.bool && !lim.text) { el.min = lim.min; el.max = lim.max; }
     }
     const gb = info.memoryMib / 1024;
     $('dbcache-note').textContent = `This device has ${gb >= 10 ? Math.round(gb) : gb.toFixed(1)} GB of memory. More cache makes the first sync faster; 1,000 is plenty once the node has caught up.`;

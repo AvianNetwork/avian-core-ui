@@ -30,7 +30,7 @@ docker run -d -p 3000:3000 \
 
 ## Settings
 
-The Settings tab changes a few node settings: incoming connections, maximum connections, blocks only, the daily upload limit, the database cache, the mempool size and the transaction index. Saving writes them to `$SETTINGS_DIR/settings.conf` and stops the node over RPC. The [node image](https://github.com/AvianNetwork/avian-core-docker) reads that file at each start and starts `aviand` again after a stop over RPC, so the change takes effect within a minute or two.
+The Settings tab changes a few node settings: incoming connections, the external address, maximum connections, blocks only, the daily upload limit, the database cache, the mempool size and the transaction index. Saving writes them to `$SETTINGS_DIR/settings.conf` and stops the node over RPC. The [node image](https://github.com/AvianNetwork/avian-core-docker) reads that file at each start and starts `aviand` again after a stop over RPC, so the change takes effect within a minute or two.
 
 Changing settings needs a JSON request from the page's own origin and, with `TRUSTED_PROXY` set, a connection from that proxy. The Umbrel app sets `gateway,avian-core_app_proxy_1`: umbrelOS 1.x runs the proxy with the Umbrel login on the host, so its requests arrive from the Docker network's gateway, and older versions ran it as a container of that name. Other containers on the same Docker network can reach the dashboard directly, without the login, but connect from their own addresses.
 

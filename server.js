@@ -5,6 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const net = require('node:net');
 const dns = require('node:dns').promises;
 const geo = require('./geo');
 
@@ -242,6 +243,9 @@ const TRUSTED_PROXY = (process.env.TRUSTED_PROXY || '').split(',').map((s) => s.
 const MEMORY_MIB = Math.floor(os.totalmem() / 2 ** 20);
 const SETTINGS = [
   { key: 'listen', bool: true, def: 1 },
+  // The public address peers reach this node at, when it is not this device's own (port
+  // forwarding, a second public IP). Empty: the node learns it from what its peers report.
+  { key: 'externalip', text: true, def: '' },
   { key: 'maxconnections', min: 8, max: 1000, def: 125 },
   { key: 'maxuploadtarget', min: 0, max: 10_000_000, def: 0 },
   { key: 'blocksonly', bool: true, def: 0 },
@@ -256,8 +260,10 @@ function readSettings() {
   let saved = false;
   try {
     for (const line of fs.readFileSync(SETTINGS_FILE, 'utf8').split('\n')) {
-      const m = /^([a-z]+)=(\d+)$/.exec(line.trim());
-      if (m && m[1] in values) values[m[1]] = Number(m[2]);
+      const m = /^([a-z]+)=(\S+)$/.exec(line.trim());
+      if (!m || !(m[1] in values)) continue;
+      if (typeof values[m[1]] === 'string') values[m[1]] = m[2];
+      else if (/^\d+$/.test(m[2])) values[m[1]] = Number(m[2]);
     }
     saved = true;
   } catch { /* not saved yet: the defaults apply */ }
@@ -271,7 +277,7 @@ function settingsInfo() {
     enabled: true,
     saved,
     values,
-    limits: Object.fromEntries(SETTINGS.map((s) => [s.key, s.bool ? { bool: true, def: s.def } : { min: s.min, max: s.max, def: s.def }])),
+    limits: Object.fromEntries(SETTINGS.map((s) => [s.key, s.text ? { text: true, def: s.def } : s.bool ? { bool: true, def: s.def } : { min: s.min, max: s.max, def: s.def }])),
     memoryMib: MEMORY_MIB,
   };
 }
@@ -281,6 +287,12 @@ async function saveSettings(input) {
   if (!input || typeof input !== 'object') return 'Expected the settings as JSON.';
   const lines = ['# Written by the dashboard\'s Settings page. Read by the node at each start.'];
   for (const s of SETTINGS) {
+    if (s.text) {
+      const v = typeof input[s.key] === 'string' ? input[s.key].trim() : '';
+      if (v && !net.isIP(v)) return 'The external address must be an IPv4 or IPv6 address, or empty.';
+      if (v) lines.push(`${s.key}=${v}`);
+      continue;
+    }
     const v = input[s.key];
     if (s.bool ? v !== 0 && v !== 1 : !Number.isInteger(v) || v < s.min || v > s.max) {
       return s.bool ? `${s.key} must be on or off.` : `${s.key} must be a whole number from ${s.min} to ${s.max}.`;
