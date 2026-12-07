@@ -59,6 +59,10 @@ async function rpcBatch(calls, timeoutMs = 15000) {
   });
 }
 
+// Headers more than 30 minutes of blocks behind what the peers announced: the node is still fetching
+// headers, and verification progress stays near 0 until they are in
+const headersSyncing = (c) => c.ibd && c.headerTarget > 0 && c.headers < c.headerTarget - 60;
+
 async function status() {
   const [chain, net, peers, mempool, mining, uptime, totals] = await rpcBatch([
     ['getblockchaininfo'], ['getnetworkinfo'], ['getpeerinfo'], ['getmempoolinfo'],
@@ -72,12 +76,17 @@ async function status() {
     .concat((net.localaddresses || []).map((a) => (a.address.includes(':') ? `[${a.address}]` : a.address)));
   let home = null;
   for (const a of candidates) if ((home = geo.placeOf(a))) break;
+  // Chain height the outbound peers announced, the median so one peer cannot inflate it
+  const announced = peers.filter((p) => !p.inbound && p.startingheight > 0)
+    .map((p) => p.startingheight).sort((a, b) => a - b);
+  const headerTarget = announced.length ? announced[Math.floor(announced.length / 2)] : 0;
   return {
     state: 'running',
     chain: {
       network: chain.chain,
       blocks: chain.blocks,
       headers: chain.headers,
+      headerTarget,
       progress: chain.verificationprogress,
       ibd: chain.initialblockdownload,
       sizeOnDisk: chain.size_on_disk,
@@ -472,8 +481,12 @@ async function widgetSync() {
     const m = /(\d+)%\s*$/.exec(s.message || '');
     return widget('Starting', m ? Number(m[1]) / 100 : 0, (s.message || '').replace(/\s*\d+%\s*$/, ''));
   }
-  const { blocks, headers, ibd, progress } = s.chain;
+  const { blocks, headers, headerTarget, ibd, progress } = s.chain;
   if (!ibd && blocks >= headers - 1) return widget('100%', 1, 'Synced');
+  if (headersSyncing(s.chain)) {
+    const hp = Math.floor((headers / headerTarget) * 10000) / 100;
+    return widget(`${hp}%`, hp / 100, `Headers ${headers.toLocaleString('en-US')} of ${headerTarget.toLocaleString('en-US')}`);
+  }
   // Floored so it never reads 100% before the tip
   const pct = Math.floor(progress * 10000) / 100;
   return widget(`${pct}%`, pct / 100, `Block ${blocks.toLocaleString('en-US')} of ${headers.toLocaleString('en-US')}`);

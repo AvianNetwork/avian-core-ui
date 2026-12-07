@@ -109,13 +109,18 @@ function renderStatus(s) {
   if (!node.active) setState('bad', 'Network off');
   else setState(synced ? 'ok' : 'sync', 'Running', `for ${fmtLong(node.uptime)}`);
 
-  const pct = synced ? 100 : chain.progress * 100;
-  $('sync-word').textContent = synced ? 'Synchronised' : 'Synchronising';
+  // Until the headers are in, verification progress stays near 0: show the headers instead
+  const headersSyncing = !synced && chain.ibd && chain.headerTarget > 0 && chain.headers < chain.headerTarget - 60;
+  const frac = synced ? 1 : headersSyncing ? chain.headers / chain.headerTarget : chain.progress;
+  const pct = frac * 100;
+  $('sync-word').textContent = synced ? 'Synchronised' : headersSyncing ? 'Headers' : 'Synchronising';
   $('sync-pct').textContent = synced ? '100%' : `${pct >= 99.99 ? 99.99 : pct.toFixed(2)}%`;
-  setBar(synced ? 1 : chain.progress);
+  setBar(frac);
   $('sync-note').textContent = synced
     ? `Block ${fmtInt(chain.blocks)} · latest block ${fmtAgo(chain.tipTime)}`
-    : `Block ${fmtInt(chain.blocks)} of ${fmtInt(chain.headers)} · verifying blocks from ${new Date(chain.tipTime * 1000).toLocaleDateString()}`;
+    : headersSyncing
+      ? `Downloading block headers: ${fmtInt(chain.headers)} of ${fmtInt(chain.headerTarget)} · block verification follows`
+      : `Block ${fmtInt(chain.blocks)} of ${fmtInt(chain.headers)} · verifying blocks from ${new Date(chain.tipTime * 1000).toLocaleDateString()}`;
 
   const placed = s.peers.filter((p) => p.place).map((p) => ({ ...p.place, inbound: p.inbound }));
   if (window.avianGlobe) window.avianGlobe.update(node.home, placed);
