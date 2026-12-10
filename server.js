@@ -29,8 +29,21 @@ class RpcError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 
+// How long to wait for a call. A node verifying blocks holds cs_main for long stretches and does
+// not answer while it does: a busy node, which is not the same as one that is not there.
+const RPC_TIMEOUT = 15000;
+
+// AbortSignal.timeout rejects with a TimeoutError, which undici may hand over directly or wrap as
+// the cause of its own error. Anything else is a node not listening: still starting, or stopped.
+function classifyFetchError(e) {
+  const timedOut = (e && e.name === 'TimeoutError') || (e && e.cause && e.cause.name === 'TimeoutError');
+  return timedOut
+    ? new RpcError('busy', `The node did not answer within ${Math.round(RPC_TIMEOUT / 1000)} seconds. It is most likely busy verifying blocks.`)
+    : new RpcError('unreachable', 'The node is not answering yet.');
+}
+
 // One JSON-RPC batch: [[method, params], ...] -> results in the same order
-async function rpcBatch(calls, timeoutMs = 15000) {
+async function rpcBatch(calls, timeoutMs = RPC_TIMEOUT) {
   const body = JSON.stringify(calls.map(([method, params = []], id) => ({ jsonrpc: '1.0', id, method, params })));
   let res;
   try {
@@ -40,8 +53,8 @@ async function rpcBatch(calls, timeoutMs = 15000) {
       body,
       signal: AbortSignal.timeout(timeoutMs),
     });
-  } catch {
-    throw new RpcError('unreachable', 'The node is not answering yet.');
+  } catch (e) {
+    throw classifyFetchError(e);
   }
   if (res.status === 401) throw new RpcError('auth', 'The node refused the RPC credentials.');
   const text = await res.text();
@@ -376,20 +389,57 @@ async function settingsPost(req, res) {
   }
 }
 
-// Repeated page loads and several open tabs share one RPC round per interval
+// Repeated page loads and several open tabs share one RPC round per interval. Callers that arrive
+// while a round is in flight share it however long it takes: on a busy node a new round beside
+// it would only queue behind the first. A thrown error is never kept.
 function cached(fn, ms) {
   let at = 0;
+  let live = 0;
   let pending = null;
   const get = () => {
-    if (pending && Date.now() - at < ms) return pending;
+    if (pending && Date.now() - at < live) return pending;
     at = Date.now();
-    pending = fn().catch((e) => { at = 0; throw e; });
+    live = Infinity;
+    pending = fn().then(
+      (value) => { live = ms; return value; },
+      // Both: the in-flight lifetime set above would otherwise outlive the round that failed
+      (e) => { at = 0; live = 0; throw e; },
+    );
     return pending;
   };
-  get.invalidate = () => { at = 0; };
+  // A new block makes the cached round out of date
+  get.invalidate = () => { at = 0; live = 0; };
   return get;
 }
 const cachedStatus = cached(status, 2000);
+
+// The last full reading, for a page that opens while the node is too busy to give one
+let lastStatus = null;
+const STATUS_PATIENCE = 3000;
+
+// /api/status. A node verifying blocks can take tens of seconds to answer. Once a reading is in
+// hand, the page gets that one (marked busy, with the live height) after a few seconds instead
+// of a blank page; the slow round carries on and replaces it when it lands.
+async function statusApi() {
+  const round = cachedStatus().then((s) => { lastStatus = { status: s, at: Date.now() }; return s; });
+  if (!lastStatus) return round;
+  const s = await Promise.race([round, sleep(STATUS_PATIENCE).then(() => null)]);
+  round.catch(() => {}); // still running; its failure is reported by the next request
+  if (s) return s;
+  throw new RpcError('busy', 'The node is busy verifying blocks and has not answered yet.');
+}
+
+// For the home-screen widgets: a fresh reading, or while the node is busy the last one with the
+// live height
+async function widgetStatus() {
+  try {
+    return await statusApi();
+  } catch (e) {
+    if (!(e instanceof RpcError && e.code === 'busy' && lastStatus)) throw e;
+    const s = lastStatus.status;
+    return liveTip ? { ...s, chain: { ...s.chain, blocks: Math.max(s.chain.blocks, liveTip.height) } } : s;
+  }
+}
 const cachedBlocks = cached(latestBlocks, 5000);
 const cachedCharts = Object.fromEntries(Object.keys(RANGES).map((r) => [r, cached(() => charts(r), 5000)]));
 
@@ -402,13 +452,20 @@ function broadcast(event, data) {
   for (const res of clients) res.write(msg);
 }
 
+// The tip as waitfornewblock last gave it. That call takes cs_main twice, briefly, to read the
+// tip; a full reading takes it once per call in the batch. Always waiting, it gets in between
+// blocks, so the height it last gave keeps moving while a full reading is still queued.
+let liveTip = null;
+
 async function watchBlocks() {
   let tip = null;
   for (;;) {
     try {
-      if (!tip) [tip] = await rpcBatch([['getbestblockhash']]);
-      // Returns when the tip moves away from `tip`, or with the same tip after 30 s
-      const [block] = await rpcBatch([['waitfornewblock', [30000, tip]]], 45000);
+      // Returns when the tip moves away from `tip`, or with the same tip after 30 s. The first
+      // call, with no tip yet, returns the current one at once.
+      const [block] = await rpcBatch([['waitfornewblock', tip ? [30000, tip] : [1]]], 45000);
+      if (block && block.hash && /[1-9a-f]/.test(block.hash)) liveTip = { height: block.height, at: Date.now() };
+      if (!tip && block) { tip = block.hash; continue; }
       if (block && block.hash && block.hash !== tip) {
         tip = block.hash;
         cachedStatus.invalidate();
@@ -453,7 +510,7 @@ const hashItem = (n) => splitUnits(n || 0, ['H/s', 'kH/s', 'MH/s', 'GH/s', 'TH/s
 
 async function widgetStats() {
   let s;
-  try { s = await cachedStatus(); } catch { s = null; }
+  try { s = await widgetStatus(); } catch { s = null; }
   const ok = s && s.state === 'running';
   const dash = { text: '–', subtext: '' };
   return {
@@ -473,9 +530,11 @@ async function widgetSync() {
   const widget = (text, progress, progressLabel) =>
     ({ type: 'text-with-progress', refresh: '2s', link: '', title: 'Blockchain sync', text, progress, progressLabel });
   let s;
-  try { s = await cachedStatus(); } catch (e) {
-    s = e instanceof RpcError ? { state: e.code === -28 || e.code === 'unreachable' ? 'starting' : 'error', message: e.message } : null;
+  try { s = await widgetStatus(); } catch (e) {
+    s = e instanceof RpcError ? { state: e.code === -28 || e.code === 'unreachable' ? 'starting' : e.code === 'busy' ? 'busy' : 'error', message: e.message } : null;
   }
+  // Busy with no reading yet: a node that started mid-sync
+  if (s && s.state === 'busy') return widget('Syncing', 0, liveTip ? `Block ${liveTip.height.toLocaleString('en-US')}` : 'Busy verifying blocks');
   if (!s || s.state === 'error') return widget('Error', 0, s ? s.message : 'Internal error.');
   if (s.state === 'starting') {
     const m = /(\d+)%\s*$/.exec(s.message || '');
@@ -527,8 +586,14 @@ async function api(res, fn) {
     sendJson(res, 200, await fn());
   } catch (e) {
     if (e instanceof RpcError) {
-      const starting = e.code === -28 || e.code === 'unreachable';
-      sendJson(res, 200, { state: starting ? 'starting' : 'error', message: e.message });
+      // Three different things, and the page shows each of them differently: a node that has not
+      // finished starting, one that is alive but too busy to answer, and a real failure. A busy
+      // node still says how far it has got, through the block watcher.
+      const state = e.code === -28 || e.code === 'unreachable' ? 'starting' : e.code === 'busy' ? 'busy' : 'error';
+      const busy = state === 'busy';
+      const tip = busy && liveTip ? liveTip : undefined;
+      const last = busy && fn === statusApi && lastStatus ? lastStatus : undefined;
+      sendJson(res, 200, { state, message: e.message, tip, last: last && last.status, lastAt: last && last.at });
     } else {
       console.error(e);
       sendJson(res, 500, { state: 'error', message: 'Internal error.' });
@@ -541,7 +606,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && url.pathname === '/api/settings') return settingsPost(req, res);
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'text/plain', 'Method not allowed');
   if (url.pathname === '/api/settings') return sendJson(res, 200, settingsInfo());
-  if (url.pathname === '/api/status') return api(res, cachedStatus);
+  if (url.pathname === '/api/status') return api(res, statusApi);
   if (url.pathname === '/api/blocks') return api(res, cachedBlocks);
   if (url.pathname === '/api/events') return events(req, res);
   if (url.pathname === '/api/charts') return api(res, cachedCharts[url.searchParams.get('range')] || cachedCharts['24h']);

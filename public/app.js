@@ -82,7 +82,9 @@ function showStarting(message) {
   $('sync-word').textContent = 'Starting';
   $('sync-pct').textContent = m ? `${m[1]}%` : '';
   setBar(m ? Number(m[1]) / 100 : null);
-  $('sync-note').textContent = message || 'The node is starting.';
+  $('sync-note').textContent = lastUpdate
+    ? `${message || 'The node is starting.'} The figures below are from ${timeOf(lastUpdate)}.`
+    : (message || 'The node is starting.');
 }
 
 function showError(message) {
@@ -91,6 +93,41 @@ function showError(message) {
   $('sync-note').textContent = message;
   setBar(0);
 }
+
+// A node that is busy verifying blocks stops answering for a while. It is neither starting nor
+// broken, and the figures on the page are no longer current: they are dimmed, and the note says
+// when they are from. A syncing node is busy most of the time, which is the sync and not a fault;
+// the block watcher still knows the height, so the count keeps moving.
+function showBusy(message, tip) {
+  if (!lastUpdate) return showStarting(tip ? `${message} It has reached block ${fmtInt(tip.height)}.` : message);
+  document.body.classList.add('stale');
+  if (lastChain && !lastChain.synced) {
+    setPill('sync', 'Synchronising');
+    setState('sync', lastChain.headersSyncing ? 'Downloading headers' : 'Verifying blocks');
+    showSyncHeight(tip ? tip.height : lastChain.blocks);
+    return;
+  }
+  setPill('wait', 'Busy');
+  setState('', 'Busy');
+  $('sync-note').textContent = `${message} The figures below are from ${timeOf(lastUpdate)}.`;
+}
+
+// While syncing: the height from the latest block event or busy answer, against the headers from
+// the last full reading. Fetching headers, the height does not move and the note stays on them.
+function showSyncHeight(height) {
+  if (!lastChain || height == null) return;
+  const stale = document.body.classList.contains('stale');
+  if (lastChain.headersSyncing) {
+    if (stale) $('sync-note').textContent = `Downloading block headers · the node is busy, so the figures are from ${timeOf(lastUpdate)}.`;
+    return;
+  }
+  const headers = Math.max(lastChain.headers, height);
+  $('sync-note').textContent = stale
+    ? `Block ${fmtInt(height)} of ${fmtInt(headers)} · the node is busy verifying blocks, so the other figures are from ${timeOf(lastUpdate)}.`
+    : `Block ${fmtInt(height)} of ${fmtInt(headers)}${lastChain.from ? ` · verifying blocks from ${lastChain.from}` : ''}`;
+}
+let lastChain = null;
+const timeOf = (ms) => new Date(ms).toLocaleTimeString();
 
 function renderStatus(s) {
   const { chain, node, mempool, mining } = s;
@@ -111,6 +148,10 @@ function renderStatus(s) {
 
   // Until the headers are in, verification progress stays near 0: show the headers instead
   const headersSyncing = !synced && chain.ibd && chain.headerTarget > 0 && chain.headers < chain.headerTarget - 60;
+  lastChain = {
+    synced, headersSyncing, blocks: chain.blocks, headers: chain.headers,
+    from: chain.tipTime ? new Date(chain.tipTime * 1000).toLocaleDateString() : null,
+  };
   const frac = synced ? 1 : headersSyncing ? chain.headers / chain.headerTarget : chain.progress;
   const pct = frac * 100;
   $('sync-word').textContent = synced ? 'Synchronised' : headersSyncing ? 'Headers' : 'Synchronising';
@@ -207,17 +248,26 @@ function renderBlocks(blocks) {
 
 let lastUpdate = 0;
 async function pollStatus() {
+  let current = false;
   try {
     const s = await getJson('api/status');
-    if (s.state === 'running') renderStatus(s);
-    else if (s.state === 'starting') showStarting(s.message);
+    current = s.state === 'running';
+    if (current) { renderStatus(s); lastUpdate = Date.now(); }
+    else if (s.state === 'busy') {
+      // A page opened while the node is busy starts from the server's last reading
+      if (!lastUpdate && s.last) { renderStatus(s.last); lastUpdate = s.lastAt; }
+      showBusy(s.message, s.tip);
+    } else if (s.state === 'starting') showStarting(s.message);
     else showError(s.message);
-    lastUpdate = Date.now();
   } catch {
     setPill('bad', 'Offline');
     setState('bad', 'Offline');
     $('sync-note').textContent = 'The dashboard cannot reach its server.';
   }
+  // Everything outside the hero was drawn from the last good reading. If that is not this one, it
+  // is out of date and must not be shown as though it were live.
+  document.body.classList.toggle('stale', !current && lastUpdate > 0);
+  // The time of the last reading that worked: a failed attempt changed nothing on screen
   showUpdated();
 }
 
@@ -279,7 +329,15 @@ function connectEvents() {
   es.onopen = () => { live = true; showUpdated(); };
   es.onerror = () => { live = false; showUpdated(); }; // EventSource reconnects by itself
   es.addEventListener('block', (e) => {
-    try { newHash = JSON.parse(e.data).hash; } catch { newHash = null; }
+    let data = null;
+    try { data = JSON.parse(e.data); } catch { /* an event without a body still means a block */ }
+    // Syncing, blocks arrive every second and each full reading competes with the sync for the
+    // node's main lock: move the count, and leave the rest to the regular poll
+    if (lastChain && !lastChain.synced) {
+      if (data) showSyncHeight(data.height);
+      return;
+    }
+    newHash = data ? data.hash : null;
     pollStatus();
     pollBlocks();
     if (window.avianGlobe) window.avianGlobe.block();

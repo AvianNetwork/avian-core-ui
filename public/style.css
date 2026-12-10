@@ -126,6 +126,9 @@ code { background: var(--card-2); padding: 3px 8px; border-radius: 6px; overflow
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button[aria-pressed="true"] { color: var(--ink); background: var(--card-2); }
 #charts-body.stale { opacity: 0.5; }
+/* Figures from an earlier reading, kept on screen because they are the best there is, but dimmed
+   so they cannot be mistaken for live ones. The hero says why and stays readable. */
+body.stale main > :not(.hero) { opacity: 0.45; }
 .share { display: flex; gap: 2px; height: 28px; margin: 10px 0 8px; }
 .share-part { display: flex; align-items: center; padding-left: 8px; border-radius: 4px; color: #0a161b; font-size: 12px; font-weight: 700; min-width: 2px; }
 .share-x16rt { background: #17a7b6; }

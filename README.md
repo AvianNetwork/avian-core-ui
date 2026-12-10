@@ -2,7 +2,7 @@
 
 A small web dashboard for an Avian Core node: synchronisation, peers, mempool, the latest blocks with the algorithm that mined each, and the network hashrate and difficulty of X16RT and MinotaurX. It is the page the [Avian Core app for umbrelOS](https://github.com/AvianNetwork/umbrel-app-store) opens to.
 
-Plain Node.js, no npm packages. The browser never talks to the node: `server.js` makes only read-only RPC calls (`getblockchaininfo`, `getnetworkinfo`, `getpeerinfo`, `getmempoolinfo`, `getmininginfo`, `uptime`, `getnettotals`, `getblockcount`, `getblockhash`, `getblockheader`, `getbestblockhash`, `waitfornewblock`) and serves the results to the page in `public/`. The one exception is `stop`, which the Settings tab uses to restart the node.
+Plain Node.js, no npm packages. The browser never talks to the node: `server.js` makes only read-only RPC calls (`getblockchaininfo`, `getnetworkinfo`, `getpeerinfo`, `getmempoolinfo`, `getmininginfo`, `uptime`, `getnettotals`, `getblockcount`, `getblockhash`, `getblockheader`, `waitfornewblock`) and serves the results to the page in `public/`. The one exception is `stop`, which the Settings tab uses to restart the node.
 
 The Charts tab shows the last 24 hours or 7 days: hashrate and difficulty of each algorithm, blocks found by each against the 30 second target, and transactions. The server reads the headers of the last 7 days the first time the tab is opened (about 20,000 blocks, read in batches of 1,000), keeps them in memory and adds each new block. Hashrate is estimated from the difficulty of the blocks found.
 
@@ -27,6 +27,25 @@ docker run -d -p 3000:3000 \
 | `SETTINGS_DIR` | none | Switches on the Settings tab, which writes `settings.conf` here |
 | `RUN_AS` | `1000:1000` | When started as root: the user and group the server drops to, after giving them `SETTINGS_DIR` |
 | `TRUSTED_PROXY` | none | Where the proxy in front of the dashboard connects from, as comma-separated host names or `gateway` (the container's default gateway); only requests from it may change settings |
+
+## A busy node
+
+A node verifying blocks holds `cs_main` for long stretches, and calls that need it wait. A call
+that has not answered after 15 seconds is a busy node, not a missing one: the page says
+**Synchronising** and *Verifying blocks* (or *Downloading headers*) while the last reading said
+the node was syncing, and **Busy** otherwise. Every figure outside the top card comes from the
+last reading that worked, so they are dimmed and the note says when they are from.
+
+The block count keeps moving. The server's block watcher keeps the height `waitfornewblock` last
+gave, and a busy answer carries it. On this Bitcoin Core base that call takes `cs_main` twice,
+briefly, where a full reading takes it once for each call in the batch; always waiting, it gets
+in between blocks. While syncing, a block event moves the count and nothing more, since a full
+reading per event would compete with the sync for the lock.
+
+The server keeps its last full reading. Once it has one, `/api/status` waits three seconds for a
+new one and then answers busy with the old one, so a page opened mid-sync draws the last figures
+straight away. The slow round carries on and replaces it when it lands; a reading in flight is
+shared, never started again beside itself. The home-screen widgets use the same reading.
 
 ## Settings
 
