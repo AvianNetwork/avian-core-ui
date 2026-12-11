@@ -301,14 +301,27 @@ async function loadConnect() {
   renderP2p();
 }
 
+// navigator.clipboard needs HTTPS or localhost; an Umbrel page is plain http://umbrel.local,
+// so fall back to copying from a selected, off-screen text field
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch {}
+  }
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.setAttribute('readonly', '');
+  field.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0';
+  document.body.appendChild(field);
+  field.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch {}
+  field.remove();
+  return ok;
+}
+
 document.querySelectorAll('.copy').forEach((btn) => btn.addEventListener('click', async () => {
   const text = $(btn.dataset.copy).textContent;
-  try {
-    await navigator.clipboard.writeText(text);
-    btn.textContent = 'Copied';
-  } catch {
-    btn.textContent = 'Copy failed';
-  }
+  btn.textContent = (await copyText(text)) ? 'Copied' : 'Copy failed';
   setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
 }));
 
